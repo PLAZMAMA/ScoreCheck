@@ -1,0 +1,176 @@
+// OpenCode v2 Promise SDK. Sign-in and credential storage stay with OpenCode.
+import { OpenCode } from '@opencode/client';
+import { Service } from '@opencode/client/service';
+import { readFile } from 'node:fs/promises';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
+
+export function choose(integrations, provider) {
+  let integration, method;
+  if (provider === 'OpenAI') {
+    integration = integrations.find(i => i.id === 'openai');
+    method = integration?.methods.find(m => m.type === 'oauth' && /sign in with chatgpt/i.test(m.label))
+      ?? integration?.methods.find(m => m.type === 'oauth' && m.id === 'chatgpt-browser');
+  } else if (provider === 'Anthropic') {
+    integration = integrations.find(i => i.id === 'claude-agent');
+    method = integration?.methods.find(m => m.type === 'external' && m.id === 'claude-login');
+  } else if (provider === 'Google') {
+    for (const i of integrations) {
+      if (!/google|gemini/i.test(i.id+' '+i.name)) continue;
+      method = i.methods.find(m => m.type === 'oauth' && /ultra/i.test([i.name,i.id,m.label,m.id].join(' ')));
+      if (method) { integration=i; break; }
+    }
+  }
+  if (!method) throw Error(provider === 'Google'
+    ? 'This OpenCode installation does not advertise Google AI Ultra sign-in. Check for an OpenCode update or use API key mode.'
+    : 'No supported subscription sign-in found. Check your OpenCode v2 installation.');
+  return {integration,method};
+}
+
+export function checkConnection(integration, method) {
+  const connections=integration.connections;
+  if (connections.some(c => c.type !== 'credential' || c.method !== method.type))
+    throw Error('OpenCode also reports a key or environment connection. To avoid unintended charges, use an OpenCode profile with only the subscription connected for this provider.');
+  if (!connections.length || connections.some(c=>c.status?.status==='needs_auth'))
+    throw Error('Sign in with OpenCode first, then click Refresh models.');
+}
+
+// Node's fetch gives up on a silent request after 5 minutes, so wait in shorter turns.
+export async function finished(api, ref, total=3600000, turn=240000) {
+  const deadline=Date.now()+total;
+  for(;;) {
+    const signal=AbortSignal.timeout(Math.max(1,Math.min(turn,deadline-Date.now())));
+    try { return await api.experimental.session.wait(ref,{signal}); }
+    catch(error) { if(!signal.aborted || Date.now()>=deadline) throw error; }
+  }
+}
+
+export async function generate(api, location, model, text, files) {
+  const session=await api.session.create({
+    location, title:'ScoreCheck transcription',model,
+    permissions:[{action:'*',resource:'*',effect:'deny'}]
+  });
+  const ref={sessionID:session.id};
+  let running=false;
+  try {
+    if(session.model?.providerID!==model.providerID || session.model?.id!==model.id)
+      throw Error('OpenCode selected a different model. Refresh the list.');
+    if(model.variant && session.model.variant!==model.variant)
+      throw Error('OpenCode did not apply the requested effort.');
+    const images=await Promise.all(files.map(async (path,index)=>({
+      name:'score-'+(index+1)+'.png',source:{type:'inline'},
+      uri:'data:image/png;base64,'+(await readFile(path)).toString('base64')
+    })));
+    running=true;
+    await api.session.prompt({...ref,text:'Respond directly with XML. Do not use tools or access local files.\n'+text,files:images});
+    await finished(api,ref);
+    running=false;
+    const {data}=await api.message.list({...ref,order:'desc',limit:50});
+    const failure=data.find(m=>m.error);
+    if(failure) throw Error(failure.error.message || 'OpenCode generation failed.');
+    const answer=data.find(m=>m.type==='assistant' && m.content.some(c=>c.type==='text'));
+    if(!answer) throw Error('OpenCode returned no assistant text. Check model availability and image support.');
+    if(answer.finish==='length') throw Error('OpenCode reached the model output limit. Try fewer pages.');
+    return answer.content.filter(c=>c.type==='text').map(c=>c.text).join('');
+  } finally {
+    if(running) await api.session.interrupt(ref).catch(()=>{});
+    await api.session.remove(ref).catch(()=>{console.error('Session cleanup failed')});
+  }
+}
+
+// Only expose display metadata to Python. Settings, headers and credentials stay in OpenCode.
+export function directoryEntries(integrations, providers, models) {
+  const entries=new Map();
+  function put(id,name,auth,disabled=false) {
+    const methods=auth?.methods ?? [];
+    const connections=auth?.connections ?? [];
+    entries.set(id,{
+      id, name:name || id, authID:auth?.id ?? null, disabled,
+      interactive:methods.some(m=>m.type!=='env'),
+      methods:[...new Set(methods.map(m=>m.type))],
+      env:methods.filter(m=>m.type==='env').flatMap(m=>m.names),
+      connected:[...new Set(connections.filter(c=>!c.status).map(c=>c.method || c.type))],
+      models:[]
+    });
+  }
+  const byID=new Map(integrations.map(i=>[i.id,i]));
+  for(const i of integrations) put(i.id,i.name,i);
+  for(const p of providers) {
+    const auth=byID.get(p.integrationID) ?? byID.get(p.id);
+    put(p.id,p.name,auth,p.activation==='disabled');
+  }
+  for(const m of models) {
+    if(!entries.has(m.providerID)) put(m.providerID,m.providerID,byID.get(m.providerID));
+    const entry=entries.get(m.providerID);
+    if(!entry.disabled && m.enabled && m.status!=='deprecated' &&
+       m.capabilities?.input?.includes('image') && m.capabilities?.output?.includes('text')){
+      entry.models.push(m.providerID+'/'+m.id);
+    }
+  }
+  return [...entries.values()].sort((a,b)=>a.name.localeCompare(b.name));
+}
+
+// "provider/model#effort" selects one of the model's variants, as in OpenCode itself.
+export function choice(models, wanted) {
+  const [label,variant]=wanted.split('#');
+  const model=models.find(m=>m.providerID+'/'+m.id===label);
+  if(!model) return;
+  const efforts=(model.variants ?? []).map(v=>v.id);
+  if(variant!==undefined && !efforts.includes(variant))
+    throw Error(`${label} has no effort "${variant}". Choices: ${efforts.join(', ') || 'none'}.`);
+  return {id:model.id,providerID:model.providerID,...(variant && {variant})};
+}
+
+export async function dispatch(api, location, req) {
+  let integrations=[];
+  for(let n=0;n<25;n++){
+    integrations=(await api.integration.list({location})).data;
+    if(integrations.length) break;
+    await sleep(300);
+  }
+  if(req.scope==='all'){
+    const [routes,models]=await Promise.all([
+      api.provider.list({location}),api.model.list({location,types:['chat']})
+    ]);
+    const entries=directoryEntries(integrations,routes.data,models.data);
+    if(req.action==='catalog')return entries;
+    const entry=entries.find(e=>e.id===req.provider);
+    if(!entry)throw Error('Provider unavailable. Reload the provider list.');
+    if(req.action==='login')return entry;
+    if(entry.disabled)throw Error('This provider is disabled in OpenCode.');
+    if(!entry.models.length)throw Error('No enabled image-input chat models found. Check the connection and vision capabilities in OpenCode.');
+    if(req.action==='models')return entry.models;
+    if(req.action!=='generate'||!entry.models.includes(req.model.split('#')[0]))throw Error('The selected model is unavailable for this provider. Refresh models.');
+    return generate(api,location,choice(models.data,req.model),req.prompt,req.files);
+  }
+  const {integration,method}=choose(integrations,req.provider);
+  if(req.action==='login') return {id:integration.id,method:method.id};
+  checkConnection(integration,method);
+  const providers=(await api.provider.list({location})).data.filter(p=>
+    (p.integrationID || p.id)===integration.id && p.activation!=='disabled' &&
+    (p.id===integration.id || (req.provider==='Google' && /ultra/i.test(p.id))));
+  const catalog=(await api.model.list({location,types:['chat']})).data.filter(m=>
+    providers.some(p=>p.id===m.providerID) && m.enabled && m.status!=='deprecated' &&
+    m.capabilities.input.includes('image') && m.capabilities.output.includes('text'));
+  if(!catalog.length)throw Error('No enabled vision models found for this subscription. Check your OpenCode connection and refresh.');
+  const label=m=>m.providerID+'/'+m.id;
+  if(req.action==='models')return catalog.map(label);
+  const selected=req.action==='generate' && choice(catalog,req.model);
+  if(!selected)throw Error('Refresh models and select an available vision model.');
+  return generate(api,location,selected,req.prompt,req.files);
+}
+
+async function main(){
+  let input='';for await(const chunk of process.stdin)input+=chunk;
+  const req=JSON.parse(input);
+  const ep=await Service.ensure();
+  if(!['localhost','127.0.0.1','[::1]'].includes(new URL(ep.url).hostname))throw Error('A local OpenCode service is required.');
+  const api=OpenCode.make({baseUrl:ep.url,headers:Service.headers(ep)});
+  return dispatch(api,{directory:process.cwd()},req);
+}
+if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
+  main().then(result=>console.log(JSON.stringify({result}))).catch(err=>{
+    console.log(JSON.stringify({error:String(err.message||err).split('\n')[0].slice(0,450)}));
+    process.exitCode=1;
+  });
+}

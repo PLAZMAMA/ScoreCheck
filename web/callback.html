@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ScoreCheck</title>
+<p>Close this window and return to ScoreCheck.</p>
+<script>
+// ChatGPT's sign-in window ends here. app.js is listening.
+new BroadcastChannel('chatgpt').postMessage(location.search);
+history.replaceState(null, '', location.pathname);
+setTimeout(close, 200);
+</script>
+</html>

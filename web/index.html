@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ScoreCheck</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><ellipse cx='6' cy='12' rx='4' ry='3' fill='%23287fd1'/><path d='M9 12V1l5 3' stroke='%23287fd1' stroke-width='2' fill='none'/></svg>">
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f6f8f9, #14191d); --panel: light-dark(#fff, #1c2328); --desk: light-dark(#e1e7eb, #0d1114);
+  --line: light-dark(#d3dbe0, #333d45); --text: light-dark(#1b262e, #e4eaee); --soft: light-dark(#566773, #9aabb7);
+  --accent: light-dark(#1c69b3, #6db3f2); --on-accent: light-dark(#fff, #0d1114);
+  --good: light-dark(#17734f, #4fc796); --bad: light-dark(#bf3323, #ff8a7a);
+}
+* { box-sizing: border-box; }
+body { margin: 0; height: 100dvh; display: grid; grid-template-columns: 300px minmax(0, 1fr) 310px;
+  background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, sans-serif; }
+aside { background: var(--panel); padding: 20px; overflow-y: auto; }
+#controls { border-right: 1px solid var(--line); }
+#stages { border-left: 1px solid var(--line); }
+h1 { margin: 0; font-size: 24px; }
+h2 { margin: 22px 0 8px; font-size: 14px; }
+p { margin: 6px 0; }
+.soft { color: var(--soft); }
+fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+label { display: block; margin: 10px 0 0; color: var(--soft); }
+input, select, button { font: inherit; color: inherit; }
+input, select { width: 100%; margin-top: 3px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+button { padding: 7px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); cursor: pointer; }
+button:hover:enabled { border-color: var(--accent); }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.wide { width: 100%; margin-top: 6px; }
+#signin { background: #000; border-color: #fff4; color: #fff; font-weight: 600; }
+#signin img { width: 20px; height: 20px; margin-right: 6px; vertical-align: -5px; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; }
+a { color: var(--accent); }
+#status { overflow-wrap: anywhere; white-space: pre-line; }
+#status.error { color: var(--bad); }
+#footer { position: sticky; bottom: -20px; margin: 10px -20px -20px; padding: 10px 20px; background: var(--panel); }
+progress { width: 100%; accent-color: var(--accent); }
+main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+#bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 14px; }
+#bar select { width: auto; margin: 0; }
+#bar span { min-width: 4em; text-align: center; font-variant-numeric: tabular-nums; }
+#desk { flex: 1; min-height: 0; overflow: auto; background: var(--desk); display: grid; padding: 8px; }
+#desk > * { margin: auto; }
+#page { background: #fff; }
+#caption { margin: 0; padding: 8px 14px; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th { text-align: left; padding: 14px 0 4px; font-size: 14px; }
+td { padding: 2px 0; }
+th:last-child, td:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
+td:nth-child(2) { padding: 0 8px; color: var(--soft); white-space: nowrap; }
+.Done { color: var(--good) !important; } .Failed { color: var(--bad) !important; } .Running { color: var(--accent) !important; }
+[hidden] { display: none !important; }
+@media (max-width: 1000px) {
+  body { display: block; height: auto; }
+  aside { border: 0 !important; }
+  #desk { height: 75dvh; }
+}
+</style>
+</head>
+<body>
+<aside id="controls">
+  <h1>ScoreCheck</h1>
+  <fieldset id="fields" disabled>
+    <h2>1 &nbsp; Source score</h2>
+    <button id="open" class="wide" type="button">Open piano PDF…</button>
+    <p id="info" class="soft">Local preview • No upload</p>
+
+    <h2>2 &nbsp; Correction</h2>
+    <label>Correct homr's draft with <select id="provider"></select></label>
+    <p id="about" class="soft"></p>
+    <button id="signin" class="wide" type="button" data-oai-siwc-button><img src="chatgpt.svg" alt="">Continue with ChatGPT</button>
+    <div id="account">
+      <p>Using ChatGPT plan<br><span id="email" class="soft"></span></p>
+      <div class="row"><a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">Manage usage ↗</a>
+        <button id="signout" type="button">Sign out</button></div>
+    </div>
+    <div id="keyfields">
+      <label>API key • held in memory <input id="key" type="password" autocomplete="off" spellcheck="false"></label>
+      <div class="row"><a id="getkey" target="_blank" rel="noopener noreferrer">Get key ↗</a>
+        <button id="connect" type="button">Connect</button></div>
+    </div>
+    <label id="modelfield">Vision model ID <input id="model" list="models" autocomplete="off" spellcheck="false"></label>
+    <datalist id="models"></datalist>
+    <label id="limitfield">Max output tokens <input id="limit" type="number" min="1024" max="128000" value="32768"></label>
+
+    <h2>3 &nbsp; Transcribe and verify</h2>
+    <button id="convert" class="wide primary" type="button" disabled></button>
+    <button id="compare" class="wide" type="button" disabled>Compare existing XML locally…</button>
+    <button id="save" class="wide" type="button" disabled>Download MusicXML</button>
+    <button id="archive" class="wide" type="button" disabled>Download all results (.zip)</button>
+  </fieldset>
+  <div id="footer">
+    <progress id="progress"></progress>
+    <p id="status" role="status">Loading ScoreCheck. The first visit downloads its tools…</p>
+  </div>
+</aside>
+<main>
+  <div id="bar">
+    <select id="view" aria-label="View" disabled><option>No score</option></select>
+    <button id="prev" type="button" aria-label="Previous page">‹</button>
+    <span id="number">0 / 0</span>
+    <button id="next" type="button" aria-label="Next page">›</button>
+    <button id="out" type="button" aria-label="Zoom out">−</button>
+    <button id="in" type="button" aria-label="Zoom in">+</button>
+    <button id="fit" type="button">Fit</button>
+  </div>
+  <div id="desk" tabindex="0" role="region" aria-label="Score page">
+    <p id="empty" class="soft">Open a PDF to preview the score</p>
+    <img id="page" alt="" hidden>
+  </div>
+  <p id="caption" class="soft">Preview the source, each pass and its differences here.</p>
+</main>
+<aside id="stages">
+  <div class="row"><strong>Processing time</strong><strong id="total">—</strong></div>
+  <p id="current" class="soft">Open a PDF to begin.</p>
+  <table id="times"></table>
+</aside>
+<script type="module" src="app.js"></script>
+</body>
+</html>
