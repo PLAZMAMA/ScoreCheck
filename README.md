@@ -148,3 +148,7 @@ The top total counts source preparation once and adds the current run. The run s
 **Open results folder** shows the source timings in timings.json and a separate run-…/timings.json for each conversion or local comparison. Files record seconds for each stage and are updated as stages finish. A skipped stage has a null duration. The timing data stays local.
 
 Repeated stages show an attempt count and cumulative elapsed time. See timings.json for individual durations, invalid-N.txt for each rejected output and validation-N.json for its diagnostic. For a score corrected in sections, these are invalid-SECTION-N.txt and validation-SECTION-N.json, and each corrected section is kept as section-SECTION.musicxml. **Blocked** means the correction pass never started.
+
+## License
+
+ScoreCheck is licensed under [AGPL-3.0](LICENSE). The MusicXML schemas in schema/ keep their own W3C notices. [OpenCode's license](licenses/OPENCODE-LICENSE.txt) covers its client, which npm installs.
