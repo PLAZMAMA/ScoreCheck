@@ -144,6 +144,7 @@ function resetProvider() {
   $('signin').hidden = !chatgpt || !local || plan;
   $('account').hidden = !chatgpt || !plan;
   $('keyfields').hidden = $('modelfield').hidden = $('limitfield').hidden = !key;
+  $('verifyfield').hidden = !choice;
   $('convert').textContent = choice ? 'Convert + correct' : 'Convert with homr';
   $('about').textContent = !choice ? 'No account needed. The score stays in this tab.'
     : key ? 'Sends the score to the provider. Charges may apply.'
@@ -221,7 +222,7 @@ $('convert').onclick = () => {
   if (choice === 'ChatGPT' && !plan.available) return say(NO_ASTRA, true);
   if (choice in providers && !$('key').value.trim()) return say('Enter an API key first.', true);
   if (choice in providers && !$('model').value.trim()) return say('Choose a model first.', true);
-  send('convert', choice, $('key').value, $('model').value, $('limit').value);
+  send('convert', choice, $('key').value, $('model').value, $('limit').value, $('verify').checked);
 };
 $('save').onclick = () => download(xml, name + '.musicxml', 'application/vnd.recordare.musicxml+xml');
 $('archive').onclick = () => send('archive');
@@ -281,7 +282,8 @@ const on = {
     unsaved = true;
     $('save').disabled = false;
     if (m.diff.length) add(m.title + ' · difference', m.diff, 'Red = missing ink. Blue = added ink. Spacing changes also show up.');
-    add(m.title, m.pages, `${m.differences} estimated staff / measure differences, ${m.timing} timing warnings. See comparison.json in the .zip for details.`);
+    const differences = m.differences == null ? "Vector comparison unavailable" : `${m.differences} estimated staff / measure differences`;
+    add(m.title, m.pages, `${differences}, ${m.timing} timing warnings. See comparison.json in the .zip for details.`);
   },
   archive(m) { download(m.data, name + '-scorecheck.zip', 'application/zip'); },
   error: m => say('Stopped. ' + m.text.slice(0, 1200), true),

@@ -93,6 +93,7 @@ try {
 
   requests.length = 0;
   await page.selectOption('#provider', '');
+  assert.ok(await page.isHidden('#verify'));
   await page.click('#convert');
   await idle();
   assert.match(await status(), /^Finished/);
@@ -101,6 +102,7 @@ try {
   assert.equal(requests.length + grants.length, 0);
 
   await page.selectOption('#provider', 'ChatGPT');
+  assert.ok(await page.isVisible('#verify') && !await page.isChecked('#verify'));
   await page.click('#convert');
   assert.match(await status(), /Sign in to ChatGPT first/);
   const signin = async outcome => {
@@ -171,7 +173,7 @@ try {
   const content = requests.map(r => r.postDataJSON().input[0].content);
   assert.equal(content.length, 2);
   assert.match(content[1][0].text, /Validation errors:/);
-  assert.ok(content[0].length > 3 && content[0].slice(1).every(c => c.image_url.startsWith('data:image/png;base64,iVBOR')));
+  assert.ok(content[0].length >= 3 && content[0].slice(1).every(c => c.image_url.startsWith('data:image/png;base64,iVBOR')));
 
   const saved = page.waitForEvent('download');
   await page.click('#save');

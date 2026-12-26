@@ -4,7 +4,8 @@ import * as ort from 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/o
 import WebMscore from 'https://cdn.jsdelivr.net/npm/webmscore@1.2.1/webmscore.cdn.mjs';
 
 // The desktop app's own files, one folder up.
-const SHARED = ['pipeline.py', 'notation.py', 'sections.py', 'providers.py', 'stages.py',
+const SHARED = ['generation.py', 'score_events.py', 'verification.py', 'scan_guide.py',
+  'pipeline.py', 'notation.py', 'sections.py', 'providers.py', 'stages.py',
   'schema/musicxml.xsd', 'schema/xlink.xsd', 'schema/xml.xsd'];
 const LOCAL = ['browser.py', 'onnxruntime.py'];
 

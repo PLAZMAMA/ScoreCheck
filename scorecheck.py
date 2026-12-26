@@ -13,10 +13,10 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk
 
-from pipeline import pages, run_passes
+from pipeline import difference_count, pages, run_passes
 from providers import PROVIDERS, Client
 from stage_panel import StagePanel
-from stages import StageLog
+from stages import StageLog, conversion_phases
 from subscription import OpenCodeProvider, Subscription
 
 ALL = "OpenCode · All providers"
@@ -42,6 +42,7 @@ class App:
         self.provider = tk.StringVar(value="OpenAI")
         self.key = tk.StringVar()
         self.model = tk.StringVar()
+        self.verify_scan = tk.BooleanVar(value=False)
         self.limit = tk.StringVar(value="32768")
         self.status = tk.StringVar(value="Choose a PDF to begin.")
         self.info = tk.StringVar(value="Local preview • No upload")
@@ -136,6 +137,9 @@ class App:
         ttk.Entry(row, textvariable=self.limit, width=9).pack(side="right")
         self.reset()
         label("3   Transcribe and verify")
+        verify = ttk.Checkbutton(panel, text="Verify scan (extra model calls)", variable=self.verify_scan)
+        verify.pack(anchor="w")
+        self.buttons.append(verify)
         button(panel, "Convert + correct", self.convert)
         button(panel, "Compare existing XML locally…", self.local)
         button(panel, "Choose output location…", self.location)
@@ -245,7 +249,7 @@ class App:
         if self.mode.get() != "API key":
             self.connection.set("Managed by OpenCode")
             self.subbox.pack(fill="x")
-            self.models.configure(state="readonly")
+            self.models.configure(state="normal")
             if self.mode.get() == ALL:
                 record = self.catalog.get(self.provider.get())
                 if not record:
@@ -291,8 +295,6 @@ class App:
         for b in self.buttons + [self.secret, self.models]:
             b.configure(state="disabled" if on else "normal")
         self.modepick.configure(state="disabled" if on else "readonly")
-        if not on and self.mode.get() != "API key":
-            self.models.configure(state="readonly")
         self.pick.configure(state="disabled" if on else "readonly")
         if on:
             self.progress.start()
@@ -353,7 +355,7 @@ class App:
                         )
                 if k == "models":
                     self.models["values"] = v
-                    if v and self.model.get() not in v:
+                    if v and self.model.get().split("#", 1)[0] not in v:
                         self.model.set(
                             next(
                                 (
@@ -402,10 +404,9 @@ class App:
                             "Check failed. " + r["report"]["validationError"][:155]
                         )
                     else:
-                        issues = sum(
-                            len(p.get("eventDifferences", [])) for p in r["report"]
-                        )
-                        note = f"{issues} estimated staff / measure differences. See comparison.json for page and glyph details."
+                        issues = difference_count(r["report"])
+                        note = ("No reliable vector comparison for all pages. Review the page images."
+                                if issues is None else f"{issues} estimated staff / measure differences. See comparison.json for details.")
                         if r["diff"]:
                             self.add(
                                 title + " · difference",
@@ -537,6 +538,7 @@ class App:
                 "OpenCode",
                 "Click Refresh models and select a vision model first.",
             )
+        api.verify_scan = self.verify_scan.get()
         self.start(api=api)
 
     def start(self, api=None, local=None):
@@ -545,7 +547,7 @@ class App:
             self.jobs.put(("newrun", None))
             log = StageLog(
                 out,
-                ["Local"] if local else ["Draft", "Correction"],
+                ["Local"] if local else conversion_phases(api),
                 self.show_times,
                 self.source_times,
             )
@@ -559,9 +561,9 @@ class App:
             finally:
                 log.finish()
             if r["pages"]:
-                self.update(
-                    "Finished. Review the renders and open the results folder to get your files."
-                )
+                review = r.get("review", {}).get("status", "").replace("_", " ")
+                self.update(("Review · " + review + ". " if review else "")
+                            + "Finished. Review the renders and open the results folder to get your files.")
 
         self.task(work)
 

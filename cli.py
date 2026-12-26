@@ -10,9 +10,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-from pipeline import pages, run_passes
+from pipeline import difference_count, pages, run_passes
 from providers import PROVIDERS, Client
-from stages import StageLog
+from stages import StageLog, conversion_phases
 from subscription import OpenCodeProvider, Subscription
 
 
@@ -43,12 +43,18 @@ def convert(args, result):
     if args.mode != "api" and not args.model:
         raise ValueError("--model is required. List choices with the models command.")
     api = client(args)
+    api.verify_scan = args.verify_scan
+    if args.resume_from:
+        prior = Path(args.resume_from).resolve() / "corrected"
+        if not prior.is_dir() and not (args.verify_scan and (prior.parent / "reading").is_dir()):
+            raise ValueError("--resume-from needs a prior run folder containing corrected/ or a scan reading")
+        api.resume_from = prior
 
     base = Path(args.out_dir).resolve()
     base.mkdir(parents=True, exist_ok=True)
     out = Path(tempfile.mkdtemp(prefix="score-", dir=base))
     result["run_dir"] = str(out)
-    log = StageLog(out, ["Source", "Draft", "Correction"], lambda _: None)
+    log = StageLog(out, ["Source", *conversion_phases(api)], lambda _: None)
     try:
         say("Rendering pages and extracting notation…")
         source = pages(pdf, out / "source", log)
@@ -60,8 +66,11 @@ def convert(args, result):
             result["musicxml"] = str(out / title.lower() / "score.musicxml")
     finally:
         log.finish()
-    result["differences"] = sum(len(p.get("eventDifferences", [])) for p in r["report"])
+    result["differences"] = difference_count(r["report"])
     result["timing_warnings"] = r["report"][0].get("scoreTimingWarnings", [])
+    if "review" in r:
+        report = r["review"]
+        result["review"] = {k: report[k] for k in ("status", "counts", "requested", "error", "failed_step") if k in report}
     if output:
         shutil.copyfile(result["musicxml"], output)
         result["musicxml"] = str(output)
@@ -105,6 +114,9 @@ def main(argv=None):
         "api mode reads OPENAI_API_KEY, GEMINI_API_KEY or ANTHROPIC_API_KEY. Can take several minutes.",
     )
     c.add_argument("pdf")
+    c.add_argument("--verify-scan", action="store_true",
+                   help="Read each original page independently and review flagged measures after rendering. Uses extra provider calls.")
+    c.add_argument("--resume-from", help="Reuse matching page readings and validated corrections from a prior run folder.")
     c.add_argument("-o", "--output", help="also copy the final MusicXML here")
     c.add_argument("--out-dir", default=str(Path.home() / "Documents" / "ScoreCheck"))
     c.set_defaults(run=convert)

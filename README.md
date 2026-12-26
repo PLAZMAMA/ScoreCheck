@@ -12,7 +12,7 @@ bash "Launch ScoreCheck.command"
 
 ## Draft with homr
 
-The first pass runs [homr](https://github.com/liebharc/homr) locally. Normally only the second (correction) pass calls a model. Install it once. The first run downloads its models.
+By default, the first pass runs [homr](https://github.com/liebharc/homr) locally. Normally only the second (correction) pass calls a model. Install it once. The first run downloads its models.
 
 ```sh
 uv tool install --python 3.12 "homr[cpu]==1.0.0"
@@ -45,7 +45,7 @@ Choose **Subscription** and a provider. If already signed in through OpenCode, c
 
 Check [OpenCode provider support](https://opencode.ai/docs/providers/) for current requirements. You need Node.js 22 or later and OpenCode **v2** on PATH. The ZIP includes the official OpenCode 2.4.6 Promise client runtime for [SDK access](https://opencode.ai/docs/build/sdk/). No npm install is required for the ZIP. To restore dependencies from source, run `npm ci --ignore-scripts` in the app directory. This integration targets v2.4.6. Other releases may change sign-in methods or API details.
 
-The Python adapter calls the Node bridge over standard input. Sign-in uses the provider’s CLI flow. The SDK discovers the local OpenCode service or starts it, checks connections and model capabilities, and creates a separate session per pass. The bridge supplies PNGs inline, denies every OpenCode tool, reads the result and requests session removal afterward. OpenCode may continue running. Its settings, plugins, logs and provider policies apply. Use a trusted profile. No provider session cookies are copied by ScoreCheck.
+The Python adapter calls the Node bridge over standard input. Sign-in uses the provider’s CLI flow. The SDK discovers the local OpenCode service or starts it, checks connections and model capabilities, and creates a separate session per pass. The bridge supplies PNGs inline, denies built-in OpenCode tools, reads the result and requests session removal afterward. OpenCode may continue running. Its settings, plugins, logs and provider policies apply. Use a trusted profile. No provider session cookies are copied by ScoreCheck.
 
 The app blocks missing credentials and detected key or environment connections for the selected integration in subscription mode. It never switches to the direct API automatically. Review your active OpenCode account, plan limits, overage settings and routing before submitting. Two passes can involve additional provider requests. If available models or credentials change, refresh the list. OpenCode manages output limits.
 
@@ -60,8 +60,8 @@ Choose **API key** in the authentication selector.
 
 1. Select OpenAI, Google or Anthropic. **Get key** opens the provider's key page in your browser. Paste an API key into the masked field or start the app with OPENAI_API_KEY, GEMINI_API_KEY or ANTHROPIC_API_KEY set. The app uses API authentication. It cannot use a chat subscription login or session cookies. Keys entered in the app remain in memory and are cleared on provider changes or exit.
 2. **Connect** checks the key by requesting the model list. It sends no sheet music. The dropdown can include text-only models and may omit models on subsequent result pages. Choose an image-capable model or type its exact API ID. If your key can generate but cannot list models, enter the ID directly. Adjust the output budget to the model's limit.
-3. **Convert + correct** sends the score to the provider immediately, without a confirmation prompt. homr writes the draft locally. The correction pass allows up to three attempts, so a conversion normally incurs up to three model requests, or six if the model also has to transcribe the draft. A long score is corrected in sections (see below), with up to three requests for each. It includes all source page PNGs, extracted symbols, text, geometry and notation estimates, the first XML, comparison report, draft page images and difference maps. If the homr draft fails validation, the model gets up to three attempts at the draft. Correction starts only after successful validation, rendering and comparison. A correction that leaves notes in a two-staff score without voice or staff tags also counts as failed. If correction fails validation, it is retried with the rejected XML and validation diagnostics. After three failed attempts the run stops. Local comparison never sends requests. Provider policies apply to all uploaded content. Only submit authorized scores.
-   Models can decline to return a very long score in one reply. If the homr draft is over 120 KB of compact XML, the model corrects it in sections, one request at a time, and ScoreCheck joins them. Cuts fall only between measures: at a page start if possible, else at a system start, else at another barline. If any section fails, the run stops without a corrected score. A draft transcribed by the model itself is not split.
+3. **Convert + correct** sends the score to the provider immediately, without a confirmation prompt. homr writes the draft locally. The correction pass allows up to three validation attempts per section. See the retry and verification options below for additional requests. A long score is corrected in sections (see below), with up to three requests for each. Standard correction includes source images, extracted evidence, the draft XML and its renders. Full comparison feedback and difference maps are included only when all pages have paired vector events. If the homr draft fails validation, the model gets up to three attempts at the draft. Correction starts only after successful validation, rendering and comparison. A correction that leaves notes in a two-staff score without voice or staff tags also counts as failed. If correction fails validation, it is retried with the rejected XML and validation diagnostics. After three failed attempts the run stops. Local comparison never sends requests. Provider policies apply to all uploaded content. Only submit authorized scores.
+   Models can decline to return a very long score in one reply. If the homr draft is over 120 KB of compact XML, the model corrects it in sections, one request at a time, and ScoreCheck joins them. Cuts fall only between measures: at a page start if possible, else at a system start, else at another barline. If any section fails, the run stops without a corrected score. The draft generation request itself is never split.
 4. Review **Draft** and **Corrected**. Both attempts are kept. A second pass can introduce errors. API failures or truncated outputs stop the run. For context, image or output limits try a smaller PDF, a model with larger limits or an appropriate output budget.
 
 ## Command line and agents
@@ -76,7 +76,43 @@ OPENAI_API_KEY=... ./scorecheck convert score.pdf --mode api --provider OpenAI
 
 `--mode` is `subscription` (default), `api` or `opencode`. Except in `api` mode, add `#effort` to the model to set its reasoning effort, such as `openai/gpt-6.3-astra#xhigh`. Without it the model runs at OpenCode's default. A wrong effort is an error that lists the choices. Sign in to OpenCode first, in the app or in OpenCode itself. In `opencode` mode, `models` without `--provider` lists the provider IDs.
 
-stdout is one JSON object and progress goes to stderr. The exit code is 0 on success, 1 on failure and 2 on bad usage. On success it has `musicxml`, `run_dir`, `differences` and `timing_warnings`. On failure it has `error`, and `musicxml` if a validated draft exists (see `stage`). An existing `-o` file is never overwritten. A run can take several minutes.
+stdout is one JSON object and progress goes to stderr. The exit code is 0 on success, 1 on failure and 2 on bad usage. On success it has `musicxml`, `run_dir`, `differences` and `timing_warnings`. A null differences value means vector comparison was unavailable on at least one page. On failure it has `error`, and `musicxml` if a validated draft exists (see `stage`). An existing `-o` file is never overwritten. A run can take several minutes.
+
+## Verify a scan
+
+Select **Verify scan (extra model calls)** in the desktop or web app, or add `--verify-scan` to a conversion. It is off by default. In the desktop OpenCode model field you can type a model with an effort suffix. The following example uses the selected subscription and consumes plan usage.
+
+```sh
+./scorecheck convert score.pdf --provider OpenAI --model 'openai/gpt-6.3-astra#xhigh' --verify-scan
+```
+
+1. Before homr runs, the model reads each original page in a separate request. It receives that one page, the event format and the preceding page's musical state. The model must return a valid compact table of systems, bars and visible events. Malformed JSON or invalid fields get one more attempt. If reading still fails, the run stops. Each page is checkpointed under `reading/`.
+2. ScoreCheck compares the table with the draft and records `corrected/draft-disagreements.json`. With matching inventories, sections receive the relevant originals and event rows, and each correction must preserve the agreed measure count. If the inventories differ, the model gets the full source inventory to reconcile it. On macOS the isolated Python tool can load `reading.json`, `score_events.py` and `scan_guide.py` to check a correction before saving it. The guide estimates skew, staff centers, barlines, pitch steps, stem support and rest positions. It needs NumPy for the measurements.
+3. After MuseScore renders the correction, ScoreCheck compares visible events and checks individual voices. When the inventories align, one optional review request covers up to 12 measures with the most flags. It sends measure XML, the reading and paired images with the original above the rendering. Both crops use a common staff scale. Uncertain crop boundaries fall back to page images. If the counts disagree or there are no flags, the review request is skipped.
+4. The reviewer can suggest stem and rest position edits by note index or replace a flagged measure. The harness checks scope, signatures, non-note content, schema, voice tags, timing, ties and source disagreements. It renders the result again before publishing it as `corrected/score.musicxml`. A rejected repair or a failed review keeps the previous correction. When a repair succeeds, `before-review/` retains the previous XML and renders. Compare these two versions separately in a benchmark.
+
+The CLI returns a `review` field in this mode. Inspect `review/review.json` for all flags, selected ordinals and any remaining disagreements. Status `unaligned` needs a manual count check. Status `kept_candidate` means a review or repair failed, with the failed step recorded. Counts and inferred barlines are estimates. Matching counts alone cannot establish correct alignment. Voice gaps, displaced rests, tie endpoints near repeats and partial voices can be intentional.
+
+### Recover an interrupted run
+
+```sh
+./scorecheck convert score.pdf --provider OpenAI --model 'openai/gpt-6.3-astra#xhigh' \
+  --verify-scan --resume-from /path/to/score-PRIOR
+```
+
+Point to the previous CLI `run_dir`, or the desktop `run-…` folder containing `corrected/` or `reading/`. Each invocation writes a new run. It reruns local processing and reuses only matching, validated page readings, correction sections or whole corrections. It checks input image hashes, prompt, requested settings, implementation and output hashes. Earlier runs without checkpoints cannot be resumed. A flagged post-render review runs again. Resume may therefore make billable requests.
+
+Each provider attempt writes `generation-*.json` in its phase folder with requested settings, input and prompt hashes, sizes, duration, failure category, and tool-call counts when tools were offered. Provider status and request IDs are recorded when available on failures. A returned response must still pass validation. The harness retries a 429, 502 or 503 once only with a short explicit retry delay (up to 30 seconds) and no quota or billing indication. It does not automatically replay ambiguous timeouts. Raw scores, rejected responses and tool logs elsewhere in the run folder can contain sensitive material.
+
+### Evaluate completed scores and failures
+
+From this checkout, use the sibling benchmark's existing visual report. Optional result set names restrict the comparison.
+
+```sh
+python3 benchmark_summary.py ../results/visual-scan.json gpt-6.3-astra-medium-harness gpt-6.3-astra-xhigh-harness
+```
+
+**All inputs** keeps the scorer's failed-file penalties. **Completed** uses each result set's successful scores. **Paired** includes only scores completed by every selected set. Rates average per score and perfect measures are pooled. The command reads the existing report without changing the benchmark or running a provider.
 
 ## Web app
 
@@ -102,7 +138,7 @@ What differs from the desktop app:
 - MuseScore is an older web build (4.0). Its note spacing is tightened so systems keep their breaks, but beam angles differ, so expect more estimated differences than on the desktop, even for a correct score.
 - homr is slower than on the desktop: about 20 to 30 seconds a page on an M-series Mac, more without a GPU the browser can use.
 
-The page loads pipeline.py, notation.py, sections.py, providers.py, stages.py and schema/ from this folder, so changes there apply to both apps. web/browser.py replaces the two things a browser lacks: external programs and urllib. web/onnxruntime.py lets homr use onnxruntime-web.
+The page loads pipeline.py, generation.py, verification.py, score_events.py, scan_guide.py, notation.py, sections.py, providers.py, stages.py and schema/ from this folder, so changes there apply to both apps. web/browser.py replaces the two things a browser lacks: external programs and urllib. web/onnxruntime.py lets homr use onnxruntime-web.
 
 To host it, upload those files and `web/` with the same layout to any static host that accepts 53 MB files. homr is AGPL-3.0 and the MuseScore build is GPL, so check their terms before you make it public.
 
@@ -115,7 +151,7 @@ The default location is Documents/ScoreCheck. Choose a different location before
 - source/ contains page images, pdfinfo text and evidence.json. Scans keep their own resolution, up to 4000 pixels on the long edge. Other PDFs are drawn at 200 dpi. The source PDF is untouched.
 - run-…/draft/ and run-…/corrected/ contain score.musicxml, score.pdf, images, evidence.json and comparison.json when successful. Offline runs use local/. Check invalid.txt for a rejected response.
 - work-…/ in those folders is what the model's Python worked on, with one folder per attempt. The .log file next to it has every program it ran and the output.
-- comparison.json lists missing and extra glyphs, displaced symbols, path changes, estimated measure differences, page differences and timing warnings. The first page entry contains score-wide timing checks. Changed pixels measure alignment, not musical accuracy.
+- comparison.json lists missing and extra glyphs, displaced symbols, path changes, estimated measure differences, page differences and timing warnings. The first page entry contains score-wide timing checks for gaps, overlaps, written durations, displaced rests and tie endpoints. Scans with no vector events have no symbol counts. Raw pixel differences remain available locally and are sensitive to layout.
 
 ## Portable setup
 
@@ -128,9 +164,11 @@ python -m pip install -r requirements.txt
 python scorecheck.py
 ```
 
-The optional offline integration test takes an existing PDF and its MusicXML. It uses simulated API responses and two real exports.
+The optional offline integration test takes an existing PDF and its MusicXML. It uses simulated API responses and local MuseScore exports.
 
 ```sh
+python -m unittest discover
+node test_sdk.mjs
 python test_local.py /path/to/score.pdf /path/to/score.musicxml
 ```
 

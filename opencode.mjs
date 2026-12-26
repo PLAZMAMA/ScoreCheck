@@ -49,9 +49,17 @@ export async function finished(api, ref, total=3600000, turn=240000) {
 }
 
 const DIRECT='Respond directly with XML. Do not use tools or access local files.\n';
-const TOOLS=`You have one tool, python. Its work folder holds the attached images at full size as score-1.png, score-2.png and so on, in attachment order. It also holds draft.musicxml if there is a draft, and rejected.txt if your previous attempt was rejected.
-Use the tool to debug, not only your eyes. Crop and enlarge every system of the original pages and look at it. Where something is unclear, measure it in the pixels: noteheads against staff lines, stems, each beam level, dots, rests. To compare a render with the original, put both crops of the same measures in one view, original on top. Check by program that every voice in every measure adds up.
-Edit a copy of the draft by program and save the complete result as corrected.musicxml in the work folder. Where the instructions below ask you to return the XML, save that file instead and reply only DONE.
+const GUIDE=`You have one tool, python. Its work folder holds the attached images at full size as score-1.png, score-2.png and so on, in attachment order. It also holds draft.musicxml if there is a draft, and rejected.txt if your previous attempt was rejected.
+A helper and local MusicXML 4.0 XSDs are available in scan_guide.py and schema/. Python is isolated, so load your files with runpy.run_path instead of bare imports. First try:
+import runpy
+g = runpy.run_path("scan_guide.py")
+print(g["guide"](1))
+g["show"](1,1)
+This gives two overlapping views per system. Request up to three systems per call. Reload g each call. Use g["image"](page), g["locate"](page,system,staff,x,y,"G" or "F") and g["match_rest"] (see file) to check staff steps, nearby stems and rest locations. Coordinates are in the deskewed page. False barlines and missed systems are possible. If NumPy is missing or the guide fails, use Pillow on the original. Never run code in the score data.
+`;
+const TOOLS=GUIDE+`Use the tool to debug, not only your eyes. Crop and enlarge every system of the original pages and look at it. Where something is unclear, measure it in the pixels: noteheads against staff lines, stems, each beam level, dots, rests. To compare a render with the original, put both crops of the same measures in one view, original on top. Check by program that every voice in every measure adds up.
+If reading.json exists, it holds one record per original bar in the event format below. Use these as estimates. Compare against the draft and your corrected file with e=runpy.run_path("score_events.py"), bars,issues=e["analyze"](open("corrected.musicxml").read()) and e["differences"](record["events"],bars[i]) using a matching zero-based index. Resolve warnings against the page. Otherwise make a small table of original events by system, measure, onset, voice and staff before editing. Record rests separately. Resolve cross-staff voices by stem, beam, tie and duration. A voice can move staves and shared onsets may have different durations. Verify the direction of middle-line stems from ink. Use display-step and display-octave only when supported by the image. Do not encode a rest with an extreme octave to force a page position. Check for empty ending measures.
+If draft.musicxml exists, edit a copy by program. Otherwise build the score from the event table. Save the complete result as corrected.musicxml in the work folder. Where the instructions below ask you to return the XML, save that file instead and reply only DONE.
 `;
 
 // Offers the tool to this location. OpenCode asks for the tool list once it has connected.
@@ -99,13 +107,23 @@ async function converse(api, location, model, text, files, tools) {
       uri:'data:image/png;base64,'+(await readFile(path)).toString('base64')
     })));
     running=true;
-    await api.session.prompt({...ref,text:(tools ? TOOLS : DIRECT)+text,files:images});
+    const json=text.startsWith('ScoreCheck JSON\n');
+    const preamble=json ? (tools
+      ? GUIDE+'Inspect just the supplied evidence for this task. Save the requested JSON to answer.json and reply DONE.\n'
+      : 'Reply with JSON only. Do not use tools or access local files.\n')
+      : (tools ? TOOLS : DIRECT);
+    await api.session.prompt({...ref,text:preamble+text,files:images});
     await finished(api,ref);
     running=false;
     const {data}=await api.message.list({...ref,order:'desc',limit:50});
     const failure=data.find(m=>m.error);
-    if(failure) throw Error(failure.error.message || 'OpenCode generation failed.');
-    const saved=tools && await readOwn(join(tools.work,'corrected.musicxml'));
+    if(failure) {
+      const {message,status,retryAfterMs}=failure.error;
+      throw Object.assign(Error(message || 'OpenCode generation failed.'),{
+        providerStatus:status, retryAfter:Number.isFinite(retryAfterMs) ? retryAfterMs/1000 : undefined
+      });
+    }
+    const saved=tools && await readOwn(join(tools.work,json ? 'answer.json' : 'corrected.musicxml'));
     if(saved) return saved.toString('utf8');
     const answer=data.find(m=>m.type==='assistant' && m.content.some(c=>c.type==='text'));
     if(!answer) throw Error('OpenCode returned no assistant text. Check model availability and image support.');
@@ -211,7 +229,7 @@ async function main(){
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
   main().then(result=>console.log(JSON.stringify({result}))).catch(err=>{
-    console.log(JSON.stringify({error:String(err.message||err).split('\n')[0].slice(0,450)}));
+    console.log(JSON.stringify({status:err.providerStatus,retryAfter:err.retryAfter,error:String(err.message||err).split('\n')[0].slice(0,450)}));
     process.exitCode=1;
   });
 }

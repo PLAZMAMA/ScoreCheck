@@ -91,6 +91,7 @@ td:nth-child(2) { padding: 0 8px; color: var(--soft); white-space: nowrap; }
     <label id="limitfield" hidden>Max output tokens <input id="limit" type="number" min="1024" max="128000" value="32768"></label>
 
     <h2>3 &nbsp; Transcribe and verify</h2>
+    <label id="verifyfield" hidden><input style="width:auto" type="checkbox" id="verify"> Verify scan (extra model calls)</label>
     <button id="convert" class="wide primary" type="button" disabled>Convert with homr</button>
     <button id="compare" class="wide" type="button" disabled>Compare existing XML locally…</button>
     <button id="save" class="wide" type="button" disabled>Download MusicXML</button>

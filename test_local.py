@@ -13,6 +13,8 @@ from pipeline import MAX_ATTEMPTS, fix_ornaments, long_edge, pages, run_pass, ru
 from providers import PROVIDERS, Client
 
 
+# The fake returns a whole score every time. Section replay is tested separately.
+@patch("sections.MAX_BYTES", 10**9)
 def smoke(pdf, xml):
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp)
@@ -43,13 +45,14 @@ def smoke(pdf, xml):
             assert first["pages"] and second["pages"]
             assert fake.call_count == 1
             content = fake.call_args.args[1]["input"][0]["content"]
-            assert len(content) == 1 + len(source[0]) + len(first["pages"]) + len(
-                first["diff"]
-            )
-            assert (
-                "changedPixelPercent" in content[0]["text"]
-                and "<score-partwise" in content[0]["text"]
-            )
+            vector = all(any(s.get("events") for s in pg.get("systems", [])) for pg in source[1])
+            assert len(content) == 1 + len(source[0]) + len(first["pages"]) + (len(first["diff"]) if vector else 0)
+            assert "<score-partwise" in content[0]["text"]
+            if vector:
+                assert "changedPixelPercent" in content[0]["text"]
+            else:
+                assert "Source vector extraction is incomplete" in content[0]["text"]
+                assert "eventDifferences" not in content[0]["text"]
             print("Comparison:", second["report"])
         for p in PROVIDERS:
             c = Client(p, "fake", "test", 8192)

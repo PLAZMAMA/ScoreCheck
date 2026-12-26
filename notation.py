@@ -336,45 +336,10 @@ def compare(src, dst, images, rendered, folder):
             )
             continue
         a, b = src[i], dst[i]
-        item["missing"] = dict(counts(a) - counts(b))
-        item["extra"] = dict(counts(b) - counts(a))
-
-        def group(pg):
-            groups = defaultdict(list)
-            for s in pg["systems"]:
-                for e in s["events"]:
-                    groups[tuple(e[:2])].append("/".join(map(str, e[3:])))
-            return groups
-
-        g, h = group(a), group(b)
-        item["eventDifferences"] = [
-            {"bar": k[0], "staff": k[1], "source": g.get(k), "render": h.get(k)}
-            for k in sorted(g.keys() | h.keys())
-            if g.get(k) != h.get(k)
-        ]
-        # Match same symbols by nearest baseline in page-normalized coordinates.
-        pool = defaultdict(list)
-        for s, x, y, _ in b["glyphs"]:
-            pool[s].append(
-                (x * a["size"][0] / b["size"][0], y * a["size"][1] / b["size"][1])
-            )
-        moved = []
-        for s, x, y, _ in a["glyphs"]:
-            if not pool[s]:
-                continue
-
-            def dist(xy, x=x, y=y):
-                return max(abs(xy[0] - x), abs(xy[1] - y))
-
-            pt = min(pool[s], key=dist)
-            pool[s].remove(pt)
-            if dist(pt) > 1:
-                moved.append([s, x, y, round(pt[0], 1), round(pt[1], 1)])
-        item.update(movedCount=len(moved), movedExamples=moved[:30])
-        item["pathComparison"] = geometry_difference(a["geometry"], b["geometry"])
-        item["geometryCounts"] = [
-            dict(Counter(row[0] for row in pg["geometry"])) for pg in (a, b)
-        ]
+        if all(any(system.get("events") for system in page["systems"]) for page in (a, b)):
+            compare_vectors(a, b, item)
+        else:
+            item.update(symbolComparison="unavailable", reason="No paired vector events on one or both pages")
         with Image.open(images[i]) as im, Image.open(rendered[i]) as out:
             x = im.convert("L")
             y = out.convert("L").resize(x.size)
@@ -389,6 +354,48 @@ def compare(src, dst, images, rendered, folder):
                 3,
             )
     return result
+
+
+def compare_vectors(a, b, item):
+    item["missing"] = dict(counts(a) - counts(b))
+    item["extra"] = dict(counts(b) - counts(a))
+
+    def group(pg):
+        groups = defaultdict(list)
+        for s in pg["systems"]:
+            for e in s["events"]:
+                groups[tuple(e[:2])].append("/".join(map(str, e[3:])))
+        return groups
+
+    g, h = group(a), group(b)
+    item["eventDifferences"] = [
+        {"bar": k[0], "staff": k[1], "source": g.get(k), "render": h.get(k)}
+        for k in sorted(g.keys() | h.keys())
+        if g.get(k) != h.get(k)
+    ]
+    # Match same symbols by nearest baseline in page-normalized coordinates.
+    pool = defaultdict(list)
+    for s, x, y, _ in b["glyphs"]:
+        pool[s].append(
+            (x * a["size"][0] / b["size"][0], y * a["size"][1] / b["size"][1])
+        )
+    moved = []
+    for s, x, y, _ in a["glyphs"]:
+        if not pool[s]:
+            continue
+
+        def dist(xy, x=x, y=y):
+            return max(abs(xy[0] - x), abs(xy[1] - y))
+
+        pt = min(pool[s], key=dist)
+        pool[s].remove(pt)
+        if dist(pt) > 1:
+            moved.append([s, x, y, round(pt[0], 1), round(pt[1], 1)])
+    item.update(movedCount=len(moved), movedExamples=moved[:30])
+    item["pathComparison"] = geometry_difference(a["geometry"], b["geometry"])
+    item["geometryCounts"] = [
+        dict(Counter(row[0] for row in pg["geometry"])) for pg in (a, b)
+    ]
 
 
 def geometry_difference(a, b):

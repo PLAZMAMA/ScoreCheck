@@ -10,6 +10,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from providers import ProviderError
+
 HERE = Path(__file__).resolve().parent
 ENV_KEYS = (
     "OPENAI_API_KEY",
@@ -135,7 +137,7 @@ class Subscription:
                 "OpenCode SDK did not start. Check Node.js 22+, OpenCode v2 and npm ci --ignore-scripts."
             ) from None
         if result.get("error"):
-            raise RuntimeError(result["error"])
+            raise ProviderError(result["error"], result.get("status"), result.get("retryAfter"))
         return result["result"]
 
     def login(self):
@@ -168,6 +170,10 @@ class Subscription:
     def generate(self, prompt, files, work=None):
         params = {}
         if work:
+            # Created before any model code runs. Helpers stay in the isolated work directory.
+            for helper in ("scan_guide.py", "score_events.py"):
+                shutil.copyfile(HERE / helper, work / helper)
+            shutil.copytree(HERE / "schema", work / "schema")
             roots = {os.path.realpath(p) for p in (sys.prefix, sys.base_prefix)}
             brew = ("/opt/homebrew/Cellar", "/opt/homebrew/opt", "/opt/homebrew/lib")
             if any(r.startswith("/opt/homebrew/") for r in roots):

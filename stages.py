@@ -15,10 +15,18 @@ VERIFY = (
 )
 PLANS = {
     "Source": SOURCE,
+    "Reading": ("Read original pages",),
+    "Review": ("Inspect flagged bars", "Verify repairs"),
     "Draft": ("Transcribe with homr", "Transcribe with model", *VERIFY),
     "Correction": ("Correct with model", *VERIFY),
     "Local": ("Read MusicXML", *VERIFY),
 }
+
+
+def conversion_phases(client):
+    if getattr(client, "verify_scan", False):
+        return ["Reading", "Draft", "Correction", "Review"]
+    return ["Draft", "Correction"] if client else ["Draft"]
 
 
 def duration(seconds):

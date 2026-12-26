@@ -20,24 +20,28 @@ try {
   const f=join(dir,'page.png');
   await writeFile(f,'test');
   const loc={directory:dir};
-  let removed=0, prompts=0;
+  let removed=0, prompts=0, lastPrompt;
   const vision={providerID:'openai',id:'vision',enabled:true,capabilities:{input:['image'],output:['text']}};
   const list=data=>({list:async()=>({data})});
   const api={integration:list([fixture]),provider:list([{id:'openai'}]),model:list([vision,{...vision,id:'other',enabled:false}]),
     session:{create:async({model,permissions})=>{assert.equal(permissions[0].effect,'deny');return {model,id:'local'}},
-      prompt:async({files})=>{prompts++;assert.equal(files[0].uri,'data:image/png;base64,dGVzdA==')},
+      prompt:async({files,text})=>{lastPrompt=text;prompts++;assert.equal(files[0].uri,'data:image/png;base64,dGVzdA==')},
       remove:async()=>removed++},
     experimental:{session:{wait:async()=>{}}},
     message:list([{type:'assistant',content:[{type:'reasoning',text:'ignored'},{type:'text',text:'<score/>'}]}])};
   const req={action:'generate',provider:'OpenAI',model:'openai/vision',files:[f],prompt:'test'};
   assert.deepEqual(await dispatch(api,loc,{...req,action:'models'}),['openai/vision']);
   assert.equal(await dispatch(api,loc,req),'<score/>');
-  api.message=list([{type:'idle',error:{message:'mock error'}}]);
-  await assert.rejects(dispatch(api,loc,req),/mock error/);
-  assert.equal(removed,2);
+  assert.match(lastPrompt,/Respond directly with XML/);
+  await dispatch(api,loc,{...req,prompt:'ScoreCheck JSON\nRead one page.'});
+  assert.match(lastPrompt,/Reply with JSON only/);
+  assert.doesNotMatch(lastPrompt,/XML/);
+  api.message=list([{type:'idle',error:{message:'mock error',status:503,retryAfterMs:1250}}]);
+  await assert.rejects(dispatch(api,loc,req),{message:'mock error',providerStatus:503,retryAfter:1.25});
+  assert.equal(removed,3);
   fixture.connections=[{type:'env'}];
   await assert.rejects(dispatch(api,loc,req),/environment/);
-  assert.equal(prompts,2);
+  assert.equal(prompts,3);
   console.log('Subscription routing, image handling, errors and cleanup passed.');
 } finally {await rm(dir,{recursive:true,force:true})}
 

@@ -27,7 +27,7 @@ from pyodide.ffi import JsException, run_sync, to_js
 
 import pipeline
 from providers import PROVIDERS, Client
-from stages import StageLog
+from stages import StageLog, conversion_phases
 
 HOMR = "homr==1.0.0"
 RESULTS = Path("/results")
@@ -308,13 +308,13 @@ def signout():
     status("Signed out of ChatGPT.")
 
 
-def convert(provider, key, model, limit):
+def convert(provider, key, model, limit, verify_scan=False):
     if not provider:
         run(["Draft"])
-    elif provider == "ChatGPT":
-        run(["Draft", "Correction"], client=ChatGPT())
-    else:
-        run(["Draft", "Correction"], client=Client(provider, key, model, limit))
+        return
+    client = ChatGPT() if provider == "ChatGPT" else Client(provider, key, model, limit)
+    client.verify_scan = verify_scan
+    run(conversion_phases(client), client=client)
 
 
 def compare(data):
@@ -339,12 +339,14 @@ def run(phases, client=None, local=None):
                 xml=(out / title.lower() / "score.musicxml").read_bytes(),
                 pages=images(result["pages"]),
                 diff=images(result["diff"]),
-                differences=sum(len(p.get("eventDifferences", [])) for p in result["report"]),
+                differences=pipeline.difference_count(result["report"]),
                 timing=len(result["report"][0].get("scoreTimingWarnings", [])),
             )
     finally:
         log.finish()
-    status("Finished. Review the renders, then download your files.")
+    review = result.get("review", {}).get("status", "").replace("_", " ")
+    status(("Review · " + review + ". " if review else "")
+           + "Finished. Review the renders, then download your files.")
 
 
 def archive():

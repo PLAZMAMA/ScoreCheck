@@ -11,6 +11,9 @@ from pathlib import Path
 import pdfplumber
 from lxml import etree as ET
 
+import verification
+from generation import generate, trace_context, save, request_key, restore, checkpoint
+from score_events import analyze
 from notation import compare, extract
 from providers import PROVIDERS
 from sections import check, check_tags, join, split, standalone
@@ -91,10 +94,6 @@ def pages(pdf, folder, log=None, phase="Source"):
     return files, evidence
 
 
-def save(path, obj):
-    path.write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding="utf8")
-
-
 def homr(pdf):
     """Draft MusicXML from the homr OMR tool. The first run downloads its models."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -163,11 +162,17 @@ The time in every voice must add up to the meter. Where a voice is silent and no
 
 
 SECTION = """
-This long score is corrected in {count} sections that a program joins afterwards. The draft above holds only section {n}, measures {start} to {end}. The images and comparison feedback cover the whole score. Use them only for this section. Where these instructions ask for the complete score, they mean this complete section: return one score-partwise document with every measure from {start} to {end} and no others, numbered from {start}. State divisions, key, time, staves and both clefs in its first measure even if they are not printed there. Keep the draft's voice numbers. If a tie, slur or hairpin crosses the edge of the section, write only the end that falls inside it.
+This long score is corrected in {count} sections that a program joins afterwards. The draft above holds only section {n}, measures {start} to {end}. Images and feedback can extend beyond this section. Use them only for this section. Where these instructions ask for the complete score, they mean this complete section: return one score-partwise document with every measure from {start} to {end} and no others, numbered from {start}. State divisions, key, time, staves and both clefs in its first measure even if they are not printed there. Keep the draft's voice numbers. If a tie, slur or hairpin crosses the edge of the section, write only the end that falls inside it.
 """
 
 
 MAX_ATTEMPTS = 3
+
+
+def difference_count(report):
+    if not report or any("eventDifferences" not in p for p in report):
+        return None
+    return sum(len(p["eventDifferences"]) for p in report)
 
 
 def run_pass(
@@ -179,6 +184,7 @@ def run_pass(
     status=print,
     log=None,
     pdf=None,
+    reading=None,
 ):
     """One pass: local XML, a homr draft of `pdf`, or a model correction of `previous`.
 
@@ -207,6 +213,9 @@ def run_pass(
     path = folder / "score.musicxml"
     result = {"validated": False, "pages": [], "diff": [], "report": {}}
     prompt, inputs = "", []
+    raster = any(not any(s.get("events") for s in pg.get("systems", [])) for pg in data)
+    if previous and difference_count(previous["report"]) is None:
+        raster = True
     if not local:
         prompt = (
             PROMPT
@@ -215,14 +224,38 @@ def run_pass(
         )
         inputs = list(files)
         if previous is not None:
-            inputs += previous["pages"] + previous["diff"]
+            inputs += previous["pages"]
+            if not raster:
+                inputs += previous["diff"]
+    context = records = None
 
-    def correction(xml):
-        text = (
-            prompt
-            + DEBUG
-            + xml
-        )
+    def correction(xml, start, stop):
+        nonlocal inputs, context, records
+        if reading:
+            # Only narrow the page set when the source and draft agree on coverage.
+            pages_used = list(range(1, len(files) + 1))
+            records = reading
+            if inventory["counts"]["xml"] == len(reading):
+                records = reading[start:stop]
+                pages_used = sorted({r["page"] for r in records})
+            bounds = verification.render_map(previous.get("evidence", []), inventory["counts"]["xml"])
+            renders = (sorted({b[0] for b in bounds[start:stop]}) if bounds
+                       else list(range(len(previous["pages"]))))
+            inputs = [files[n - 1] for n in pages_used] + [previous["pages"][i] for i in renders]
+            context = None
+            return (PROMPT + f"Original PDF pages supplied in order: {pages_used}. "
+                    f"Then draft render pages: {[i + 1 for i in renders]}. "
+                    "Match by content, as page breaks may differ."
+                    + verification.evidence(reading, inventory, start, stop)
+                    + DEBUG + xml)
+        text = prompt + DEBUG + xml
+        if raster:
+            warnings = previous["report"][0].get("scoreTimingWarnings", [])
+            return (text + f"\nThe first {len(files)} images are the original. The next {len(previous['pages'])} are draft renderings. "
+                    "Source vector extraction is incomplete or the render lacks a comparable page. No symbol counts or raw difference maps are used. "
+                    "Layouts can reflow. Match measures by musical content. Check rest staff, rest position, "
+                    "independent simultaneous durations and middle-line stem directions against the original. "
+                    "Timing warnings for the whole draft: " + json.dumps(warnings))
         text += "\nComparison feedback:\n" + json.dumps(
             previous["report"], separators=(",", ":")
         )
@@ -238,7 +271,28 @@ def run_pass(
         label = f"{phase} · section {section}" if section else phase
         suffix = section.split()[0] + "-" if section else ""
         whole = "section" if section else "score"
+        nonlocal context
         feedback = ""
+        request_id = None
+        if previous is not None:
+            if context is None:
+                context = trace_context(client, inputs)
+            request_id = request_key(context, prompt)
+            # A post-render repair can change score.musicxml. Keep the exact
+            # pre-review response for resuming the model correction separately.
+            saved_path = path if section else folder / "candidate.musicxml"
+            saved = restore(getattr(client, "resume_from", None), saved_path, request_id)
+            if saved:
+                try:
+                    candidate = validate(saved, path)
+                    accept(candidate)
+                except (ValueError, ET.XMLSyntaxError, ET.DocumentInvalid):
+                    path.unlink(missing_ok=True)
+                else:
+                    result["xml"] = candidate
+                    checkpoint(saved_path, request_id, path.read_bytes(), reused=True)
+                    status(f"{label} · reused a matching validated {whole}")
+                    return True
         for attempt in range(1, attempts + 1):
             if local:
                 with stage("Read MusicXML"):
@@ -252,16 +306,12 @@ def run_pass(
                 status(
                     f"{label} · {action} · attempt {attempt - draft} of {MAX_ATTEMPTS}"
                 )
-                extra = {}
-                if getattr(client, "tools", False):
-                    extra["work"] = work = folder / f"work-{suffix}{attempt}"
-                    work.mkdir()
-                    if xml:
-                        (work / "draft.musicxml").write_text(xml, encoding="utf8")
-                    if feedback:
-                        (work / "rejected.txt").write_text(raw, encoding="utf8")
-                with stage(action):
-                    raw = client.generate(prompt + feedback, inputs, **extra)
+                if context is None:
+                    context = trace_context(client, inputs)
+                raw = generate(client, prompt + feedback, inputs, context, folder,
+                               f"{suffix}{attempt}", phase, action, log, status,
+                               attempt - int(draft), section=section, xml=xml,
+                               rejected=raw if feedback else "", reading=records)
             result["xml"] = raw
             status(f"{label} · Checking MusicXML 4.0 · attempt {attempt}")
             try:
@@ -269,6 +319,8 @@ def run_pass(
                     result["xml"] = validate(raw, path)
                     if accept:
                         accept(result["xml"])
+                if request_id:
+                    checkpoint(saved_path, request_id, path.read_bytes())
                 return True
             except (ET.XMLSyntaxError, ET.DocumentInvalid, ValueError) as exc:
                 path.unlink(missing_ok=True)  # valid XML that `accept` rejected is not a result
@@ -302,16 +354,36 @@ def run_pass(
             log.finish(phase)
         return False
 
+    def check_correction(xml, measures, first=True):
+        check_tags(xml)
+        if len(sections) > 1:
+            check(xml, measures, first)
+        if reading:
+            root = ET.fromstring(xml.encode())
+            if len(root.findall("part")) != 1:
+                raise ValueError("Expected one piano part.")
+            if len(reading) == len(draft_measures) and len(root.findall("part/measure")) != len(measures):
+                raise ValueError(
+                    f"Independent reading and draft agree on {len(measures)} measures for this request. "
+                    "Check the section boundaries, pickup, repeats and ending bars."
+                )
+
     sections = []
     if previous is not None:
         whole_draft = ET.fromstring(previous["xml"].encode())
+        draft_measures = whole_draft.findall("part/measure")
         if len(whole_draft.findall("part")) == 1:
-            sections = split(whole_draft.findall("part/measure"))
+            sections = split(draft_measures)
+        if reading:
+            bars, issues = analyze(previous["xml"])
+            inventory = verification.reconcile(reading, bars, issues)
+            save(folder / "draft-disagreements.json", inventory)
     if len(sections) > 1:
         done = []
+        start = 0
         for n, measures in enumerate(sections, 1):
             part = standalone(whole_draft, measures)
-            text = correction(part) + SECTION.format(
+            text = correction(part, start, start + len(measures)) + SECTION.format(
                 count=len(sections),
                 n=n,
                 start=measures[0].get("number"),
@@ -327,22 +399,31 @@ def run_pass(
                 text,
                 folder / f"section-{n}.musicxml",
                 f"{n} of {len(sections)}",
-                lambda xml, m=measures, first=n == 1: (
-                    check_tags(xml),
-                    check(xml, m, first),
-                ),
+                lambda xml, m=measures, first=n == 1: check_correction(xml, m, first),
                 part,
             ):
                 return result
             done.append(result["xml"])
+            start += len(measures)
         result["xml"] = validate(join(done), path)
     elif previous is not None:
-        if not produce(correction(previous["xml"]), path, "", check_tags, previous["xml"]):
+        if not produce(
+            correction(previous["xml"], 0, len(draft_measures)), path,
+            accept=lambda xml: check_correction(xml, draft_measures), xml=previous["xml"],
+        ):
             return result
     elif not produce(prompt, path):
         return result
-    result["validated"] = True
+    return engrave(folder, source, result["xml"], status, phase, log)
 
+
+def engrave(folder, source, xml, status, phase, log=None):
+    def stage(name):
+        return log.stage(phase, name) if log else nullcontext()
+
+    path = folder / "score.musicxml"
+    files, data = source
+    result = {"validated": True, "xml": xml}
     status("Engraving with MuseScore…")
     with stage("Engrave with MuseScore"):
         pdf = folder / "score.pdf"
@@ -351,6 +432,7 @@ def run_pass(
             raise RuntimeError("MuseScore did not produce a PDF.")
     status("Comparing symbols, measures and page images…")
     result["pages"], output = pages(pdf, folder, log, phase)
+    result["evidence"] = output
     with stage("Compare with original"):
         result["report"] = compare(data, output, files, result["pages"], folder)
         try:
@@ -367,74 +449,113 @@ def run_pass(
     return result
 
 
-def run_passes(out, source, client, local=None, status=print, log=None, pdf=None):
-    """Yield (title, result) per pass. Stops after a pass that cannot be corrected.
+def timing(xml):
+    """Preserve the original report shape, adding voice IDs to voice-specific hints."""
+    _, issues = analyze(xml)
+    return [[r["part"], r["number"], (f"voice {r['voice']}: " if r["voice"] else "") + r["message"]]
+            for r in issues]
 
-    Without a client there is only the homr draft.
-    """
-    previous = None
+
+def promote(out, reviewed, original):
+    """Publish reviewed files under corrected/ for the existing CLI and benchmark collector."""
+    folder = out / "corrected"
+    archive = out / "before-review"
+    archive.mkdir()
+    names = ("score.musicxml", "score.pdf", "info.txt", "evidence.json", "comparison.json")
+
+    def artifacts(result):
+        return [*names, *(p.name for p in result["pages"] + result["diff"])]
+
+    for name in artifacts(original):
+        shutil.copyfile(folder / name, archive / name)
+    # Publish XML last. Keep all originals recoverable on a failed filesystem operation.
+    try:
+        for name in set(artifacts(original)) - set(artifacts(reviewed)):
+            (folder / name).unlink()
+        for name in reversed(artifacts(reviewed)):
+            (out / "review" / name).replace(folder / name)
+    except OSError:
+        for name in set(artifacts(reviewed)) - set(artifacts(original)):
+            (folder / name).unlink(missing_ok=True)
+        for name in artifacts(original):
+            shutil.copyfile(archive / name, folder / name)
+        raise
+    for key in ("pages", "diff"):
+        reviewed[key] = [folder / path.name for path in reviewed[key]]
+
+
+def review(out, source, client, reading, result, status, log):
+    """An optional, fail-safe review. Never overwrite the only validated candidate."""
+    folder = out / "review"
+    folder.mkdir()
+    report = {}
+    selected = result
+    step = "compare_events"
+    try:
+        bars, issues = analyze(result["xml"])
+        report = verification.reconcile(reading, bars, issues)
+        if len(bars) != len(reading) or len(ET.fromstring(result["xml"].encode()).findall("part")) != 1:
+            report["status"] = "unaligned"
+        elif not report["targets"]:
+            report["status"] = "no_flags"
+        else:
+            ranked = sorted(report["targets"], key=lambda i: (-len(report["targets"][i]), i))
+            targets = {i: report["targets"][i] for i in sorted(ranked[:verification.MAX_TARGETS])}
+            report["requested"] = list(targets)
+            status(f"Review · checking {len(targets)} flagged measures against the engraving")
+            step = "prepare_images"
+            prompt, files = verification.review_request(folder, source[0], reading, result, targets)
+            context = trace_context(client, files)
+            step = "request_review"
+            raw = generate(client, prompt, files, context, folder, "1", "Review",
+                           "Inspect flagged bars", log, status)
+            (folder / "response.txt").write_text(raw, encoding="utf8")
+            with log.stage("Review", "Verify repairs") if log else nullcontext():
+                step = "validate_edits"
+                edits = json.loads(raw)
+                xml = verification.apply_edits(result["xml"], edits, targets)
+                report["status"] = "unchanged"
+                if edits:
+                    candidate = validate(xml, folder / "score.musicxml")
+                    check_tags(candidate)
+                    step = "check_regressions"
+                    verification.guard(result["xml"], candidate, reading, targets)
+                    step = "render_repairs"
+                    rendered = engrave(folder, source, candidate, status, "Review")
+                    report["after"] = verification.reconcile(reading, *analyze(candidate))
+                    step = "publish_repairs"
+                    promote(out, rendered, result)
+                    selected = rendered
+                    report["status"] = "applied"
+    except Exception as exc:
+        # The generation trace contains safe provider diagnostics. Never write a
+        # provider exception (which might include secrets) to the report.
+        report.update(status="kept_candidate", error=type(exc).__name__, failed_step=step)
+    if log:
+        log.finish("Review")
+    save(folder / "review.json", report)
+    status("Review · " + report["status"].replace("_", " "))
+    selected["review"] = report
+    return selected
+
+
+def run_passes(out, source, client, local=None, status=print, log=None, pdf=None):
+    """Yield (title, result) per pass. Without a client there is only the homr draft."""
+    previous = reading = None
     titles = ["Local"] if local else ["Draft", "Corrected"] if client else ["Draft"]
+    if not local and client and getattr(client, "verify_scan", False):
+        # Check local dependencies before spending plan usage.
+        executable("mscore")
+        executable("homr")
+        reading = verification.read_source(out, source[0], client, status, log)
     for title in titles:
         r = run_pass(
-            out / title.lower(), source, client, previous, local, status, log, pdf
+            out / title.lower(), source, client, previous, local, status, log, pdf,
+            reading=reading if previous else None,
         )
+        if reading and previous and r["validated"]:
+            r = review(out, source, client, reading, r, status, log)
         yield title, r
         if not r["validated"] or not r["pages"] or not r["report"]:
             return
         previous = r
-
-
-def timing(xml):
-    """Check the MusicXML cursor in quarter notes. Pickups and changing meters need review."""
-    from fractions import Fraction
-
-    warnings = []
-    for part in ET.fromstring(xml.encode()).findall("part"):
-        divisions = 1
-        expected = None
-        for m in part.findall("measure"):
-            cursor = end = Fraction(0)
-            for item in m:
-                if item.tag == "attributes":
-                    divisions = Fraction(item.findtext("divisions", str(divisions)))
-                    time = item.find("time")
-                    if time is not None:
-                        beats = time.findall("beats")
-                        denom = time.findall("beat-type")
-                        expected = (
-                            sum(
-                                Fraction(
-                                    4 * sum(map(int, x.text.split("+"))), int(y.text)
-                                )
-                                for x, y in zip(beats, denom)
-                            )
-                            if beats
-                            else None
-                        )
-                elif (
-                    item.tag in ("note", "forward", "backup")
-                    and item.find("chord") is None
-                ):
-                    cursor += (
-                        (-1 if item.tag == "backup" else 1)
-                        * Fraction(item.findtext("duration", "0"))
-                        / divisions
-                    )
-                    end = max(cursor, end)
-                    if cursor < 0:
-                        warnings.append(
-                            [
-                                part.get("id"),
-                                m.get("number"),
-                                "backup before measure start",
-                            ]
-                        )
-            if expected and m.get("implicit") != "yes" and expected != end:
-                warnings.append(
-                    [
-                        part.get("id"),
-                        m.get("number"),
-                        f"{end} quarter notes, meter implies {expected}",
-                    ]
-                )
-    return warnings

@@ -29,6 +29,21 @@ PROVIDERS = {
 }
 
 
+class ProviderError(RuntimeError):
+    """Only structured, explicitly safe fields go into generation diagnostics."""
+
+    def __init__(self, message, status=None, retry_after=None, request_id=None):
+        super().__init__(message)
+        self.status = status if type(status) == int and 100 <= status <= 599 else None
+        self.request_id = (request_id if isinstance(request_id, str)
+                           and re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", request_id) else None)
+        self.retry_after = None
+        if (self.status in (429, 502, 503) and isinstance(retry_after, (float, int))
+                and 0 <= retry_after <= 30 and not re.search(
+                    r"quota|usage.limit|billing|credit|exhaust|insufficient", message, re.I)):
+            self.retry_after = max(1, retry_after)
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None
@@ -71,9 +86,14 @@ class Client:
                 msg = json.loads(e.read())["error"]["message"]
             except (ValueError, KeyError, TypeError):
                 msg = e.reason
-            raise RuntimeError(
+            headers = e.headers or {}
+            delay = headers.get("Retry-After", "")
+            request_id = headers.get("x-request-id") or headers.get("request-id")
+            raise ProviderError(
                 f"{self.provider} HTTP {e.code} — "
-                + str(msg).replace(self.key, "[hidden]")[:600]
+                + str(msg).replace(self.key, "[hidden]")[:600],
+                e.code, int(delay) if re.fullmatch(r"[0-9]{1,6}", delay) else None,
+                request_id if request_id and self.key not in request_id else None,
             ) from None
 
     def models(self):
