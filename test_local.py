@@ -7,7 +7,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 import cli
-from pipeline import MAX_ATTEMPTS, fix_ornaments, pages, run_pass, run_passes
+from PIL import Image
+
+from pipeline import MAX_ATTEMPTS, fix_ornaments, long_edge, pages, run_pass, run_passes
 from providers import PROVIDERS, Client
 
 
@@ -16,6 +18,12 @@ def smoke(pdf, xml):
         out = Path(tmp)
         source = pages(pdf.resolve(), out / "source")
         raw = xml.read_text(encoding="utf8")
+        # A scan keeps its own pixels up to 4000. Anything else is drawn at 200 dpi.
+        for size, dpi, edge in (((850, 1100), 100, 2200), ((1700, 2200), 200, 2200), ((2550, 3300), 300, 3300), ((5100, 6600), 600, 4000)):
+            Image.new("L", size, 255).save(out / "scan.pdf", resolution=dpi)
+            assert long_edge(out / "scan.pdf") == edge
+        with Image.open(source[0][0]) as page:
+            assert max(page.size) == long_edge(pdf)
         client = Client("OpenAI", "fake", "test", 32768)
 
         # Simulate provider transport only. Both real XML files pass through MuseScore.
@@ -57,6 +65,22 @@ def smoke(pdf, xml):
             assert repaired["validated"] and repaired["pages"]
             assert "Validation errors:" in retry.call_args.args[0]
             assert retry.call_args.args[1][: len(source[0])] == source[0]
+        # A client with tools gets a work folder: the draft, then also the rejected answer.
+        works = []
+
+        def with_tools(prompt, files, work):
+            works.append({p.name: p.read_text(encoding="utf8") for p in work.iterdir()})
+            return "<bad>" if len(works) == 1 else raw
+
+        with (
+            patch.object(client, "tools", True, create=True),
+            patch.object(client, "generate", side_effect=with_tools),
+        ):
+            assert run_pass(out / "tools", source, client, first)["validated"]
+        assert works == [
+            {"draft.musicxml": first["xml"]},
+            {"draft.musicxml": first["xml"], "rejected.txt": "<bad>"},
+        ]
         with patch.object(client, "generate", return_value="<bad>") as failed:
             run_pass(out / "bad-correction", source, client, first)
             assert failed.call_count == MAX_ATTEMPTS

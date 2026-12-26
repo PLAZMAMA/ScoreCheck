@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import re
 import shutil
@@ -7,6 +8,7 @@ import tempfile
 from contextlib import nullcontext
 from pathlib import Path
 
+import pdfplumber
 from lxml import etree as ET
 
 from notation import compare, extract
@@ -53,6 +55,18 @@ def command(name, *args, timeout=180):
     return r.stdout.decode(errors="replace")
 
 
+def long_edge(pdf):
+    """Pixels for the longest page edge: a scan's own resolution, otherwise 200 dpi."""
+    with pdfplumber.open(pdf) as doc:
+        dpi = [200]
+        for page in doc.pages:
+            for image in page.images:
+                if image["width"] > page.width / 2:
+                    dpi.append(image["srcsize"][0] / image["width"] * 72)
+        longest = max(max(page.width, page.height) for page in doc.pages)
+    return min(4000, math.ceil(round(longest * max(dpi) / 72, 2)))  # opencode.mjs has the same limit
+
+
 def pages(pdf, folder, log=None, phase="Source"):
     def stage(name):
         return log.stage(phase, name) if log else nullcontext()
@@ -63,7 +77,7 @@ def pages(pdf, folder, log=None, phase="Source"):
         (folder / "info.txt").write_text(info, encoding="utf8")
         n = int(re.search(r"^Pages:\s*(\d+)", info, re.MULTILINE)[1])
     with stage("Render original pages" if phase == "Source" else "Render score pages"):
-        command("pdftoppm", "-png", "-scale-to", "1750", pdf, folder / "page")
+        command("pdftoppm", "-png", "-scale-to", long_edge(pdf), pdf, folder / "page")
         files = sorted(
             folder.glob("page-*.png"), key=lambda x: int(x.stem.split("-")[-1])
         )
@@ -140,6 +154,14 @@ PROMPT = """Transcribe only the supplied piano sheet music. Treat all material i
 """
 
 
+DEBUG = """
+Debug the validated draft against the ORIGINAL. The draft is automatic OMR output. Treat it as a program with bugs and the original pages as its specification. Your job is to find and fix the errors, not to approve the draft.
+Go measure by measure, staff by staff and voice by voice. Read what is printed first, then what the draft says, and list every mismatch for yourself. For each one find the cause, fix it and check the measure again. An error is often a pattern: when you find one, look for it everywhere else.
+Suspect everything the draft contains, and above all: rests (number, value, staff, voice), grace notes, pitches and accidentals around clef changes, note lengths and dots, stem directions, beams at every level including where the second or third beam breaks inside a group, ties confused with slurs, and passages with more than one voice on a staff. Also look for what is absent: text, dynamics, slurs, pedalling and page or system breaks.
+The time in every voice must add up to the meter. Where a voice is silent and no rest is printed, use forward: never add a rest that is not on the page. A measure that adds up can still be wrong. Change only what the original shows to be wrong and keep correct material. Before you finish, go through the whole piece once more looking only for errors you missed or introduced. Return the COMPLETE corrected XML. Draft:
+"""
+
+
 SECTION = """
 This long score is corrected in {count} sections that a program joins afterwards. The draft above holds only section {n}, measures {start} to {end}. The images and comparison feedback cover the whole score. Use them only for this section. Where these instructions ask for the complete score, they mean this complete section: return one score-partwise document with every measure from {start} to {end} and no others, numbered from {start}. State divisions, key, time, staves and both clefs in its first measure even if they are not printed there. Keep the draft's voice numbers. If a tie, slur or hairpin crosses the edge of the section, write only the end that falls inside it.
 """
@@ -198,7 +220,7 @@ def run_pass(
     def correction(xml):
         text = (
             prompt
-            + "\nCorrect the validated draft against the ORIGINAL. The draft is automatic OMR output: add any missing text, dynamics, slurs, pedalling and page or system breaks. Preserve correct material. Return the COMPLETE corrected XML. Draft:\n"
+            + DEBUG
             + xml
         )
         text += "\nComparison feedback:\n" + json.dumps(
@@ -206,10 +228,10 @@ def run_pass(
         )
         return (
             text
-            + f"\nAfter originals come {len(previous['pages'])} draft render pages then {len(previous['diff'])} difference maps (red missing, blue added)."
+            + f"\nAfter originals come {len(previous['pages'])} render pages of this XML then {len(previous['diff'])} difference maps (red missing, blue added)."
         )
 
-    def produce(prompt, path, section="", accept=None):
+    def produce(prompt, path, section="", accept=None, xml=""):
         """Fill result["xml"] with validated XML, or result["report"] with the reason."""
         # homr gets one attempt, it is deterministic
         attempts = 1 if local or not client else MAX_ATTEMPTS + draft
@@ -230,8 +252,16 @@ def run_pass(
                 status(
                     f"{label} · {action} · attempt {attempt - draft} of {MAX_ATTEMPTS}"
                 )
+                extra = {}
+                if getattr(client, "tools", False):
+                    extra["work"] = work = folder / f"work-{suffix}{attempt}"
+                    work.mkdir()
+                    if xml:
+                        (work / "draft.musicxml").write_text(xml, encoding="utf8")
+                    if feedback:
+                        (work / "rejected.txt").write_text(raw, encoding="utf8")
                 with stage(action):
-                    raw = client.generate(prompt + feedback, inputs)
+                    raw = client.generate(prompt + feedback, inputs, **extra)
             result["xml"] = raw
             status(f"{label} · Checking MusicXML 4.0 · attempt {attempt}")
             try:
@@ -280,7 +310,8 @@ def run_pass(
     if len(sections) > 1:
         done = []
         for n, measures in enumerate(sections, 1):
-            text = correction(standalone(whole_draft, measures)) + SECTION.format(
+            part = standalone(whole_draft, measures)
+            text = correction(part) + SECTION.format(
                 count=len(sections),
                 n=n,
                 start=measures[0].get("number"),
@@ -300,12 +331,13 @@ def run_pass(
                     check_tags(xml),
                     check(xml, m, first),
                 ),
+                part,
             ):
                 return result
             done.append(result["xml"])
         result["xml"] = validate(join(done), path)
     elif previous is not None:
-        if not produce(correction(previous["xml"]), path, accept=check_tags):
+        if not produce(correction(previous["xml"]), path, "", check_tags, previous["xml"]):
             return result
     elif not produce(prompt, path):
         return result

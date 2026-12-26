@@ -136,7 +136,7 @@ class App:
         ttk.Entry(row, textvariable=self.limit, width=9).pack(side="right")
         self.reset()
         label("3   Transcribe and verify")
-        button(panel, "Convert + correct  ·  2 passes", self.convert)
+        button(panel, "Convert + correct", self.convert)
         button(panel, "Compare existing XML locally…", self.local)
         button(panel, "Choose output location…", self.location)
         button(panel, "Open results folder", self.open_folder)

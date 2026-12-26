@@ -45,11 +45,13 @@ Choose **Subscription** and a provider. If already signed in through OpenCode, c
 
 Check [OpenCode provider support](https://opencode.ai/docs/providers/) for current requirements. You need Node.js 22 or later and OpenCode **v2** on PATH. The ZIP includes the official OpenCode 2.4.6 Promise client runtime for [SDK access](https://opencode.ai/docs/build/sdk/). No npm install is required for the ZIP. To restore dependencies from source, run `npm ci --ignore-scripts` in the app directory. This integration targets v2.4.6. Other releases may change sign-in methods or API details.
 
-The Python adapter calls the Node bridge over standard input. Sign-in uses the provider’s CLI flow. The SDK discovers the local OpenCode service or starts it, checks connections and model capabilities, and creates a separate session per pass. The bridge supplies PNGs inline, requests denial of agent tools, reads assistant text and requests session removal afterward. OpenCode may continue running. Its settings, plugins, logs and provider policies apply. Use a trusted profile. No provider session cookies are copied by ScoreCheck.
+The Python adapter calls the Node bridge over standard input. Sign-in uses the provider’s CLI flow. The SDK discovers the local OpenCode service or starts it, checks connections and model capabilities, and creates a separate session per pass. The bridge supplies PNGs inline, denies every OpenCode tool, reads the result and requests session removal afterward. OpenCode may continue running. Its settings, plugins, logs and provider policies apply. Use a trusted profile. No provider session cookies are copied by ScoreCheck.
 
 The app blocks missing credentials and detected key or environment connections for the selected integration in subscription mode. It never switches to the direct API automatically. Review your active OpenCode account, plan limits, overage settings and routing before submitting. Two passes can involve additional provider requests. If available models or credentials change, refresh the list. OpenCode manages output limits.
 
-Run `node test_sdk.mjs` to exercise mocked subscription and error handling without accounts or model usage.
+On macOS both OpenCode modes give the model one tool of ScoreCheck's own: Python for cropping, enlarging and measuring the pages and for editing the draft. It runs in the system sandbox (`sandbox-exec`). It can read and write only its work folder, and read the Python installation and system files. It has no network and cannot see your other files. Each call stops after 120 seconds. On other systems, in API mode and in the web app the model gets no tool and works from the images alone. Expect more time and plan usage with the tool.
+
+Run `node test_sdk.mjs` to exercise mocked subscription, error handling and the sandbox without accounts or model usage.
 
 ## Use a direct API key
 
@@ -82,15 +84,15 @@ stdout is one JSON object and progress goes to stderr. The exit code is 0 on suc
 
 ```sh
 web/get-models.sh   # once: downloads homr's models (146 MB) into web/models
-python3 -m http.server --bind 127.0.0.1
+python3 web/serve.py
 ```
 
-Run both from this folder, then open http://127.0.0.1:8000/web/. The first visit also downloads the tools from jsDelivr and PyPI, so it needs a connection.
+Run both from this folder. The second opens http://127.0.0.1:8765/web/ in your browser. The first visit also downloads the tools from jsDelivr and PyPI, so it needs a connection.
 
 Under **Correct homr's draft with**, choose one:
 
 - **Nothing • homr only** (default) needs no account and sends the score nowhere. You get homr's draft and its comparison with the original. homr leaves out tempo markings and can miss dynamics or add slurs, so review the result.
-- **ChatGPT plan** signs in through OpenAI's [plan usage preview](https://developers.openai.com/siwc/token-sharing-open-source). OpenAI allows it for open-source and locally run apps and returns the sign-in only to 127.0.0.1, so it works at the address above, not at localhost or on a public site. For a hosted copy, ask OpenAI for access first. The sign-in lasts until you close or reload the tab. ChatGPT's settings limit or disconnect the app.
+- **ChatGPT plan** signs in through OpenAI's [plan usage preview](https://developers.openai.com/siwc/token-sharing-open-source). OpenAI allows it for open-source and locally run apps and returns the sign-in only to 127.0.0.1, so it works at the address above, not at localhost or on a public site. For a hosted copy, ask OpenAI for access first. It always uses GPT-6.3 Astra at medium thinking effort. Its requests to OpenAI go through web/serve.py on your computer, because Privacy Badger and other blockers stop them in the browser. With another web server they go directly. The sign-in lasts until you close or reload the tab. ChatGPT's settings limit or disconnect the app.
 - **OpenAI, Google or Anthropic API key** works at any address. The key stays in the tab's memory and goes only to the provider.
 
 What differs from the desktop app:
@@ -110,8 +112,9 @@ To host it, upload those files and `web/` with the same layout to any static hos
 
 The default location is Documents/ScoreCheck. Choose a different location before opening a PDF. Each PDF gets a new score folder and each conversion a separate run folder. These files persist until you remove them.
 
-- source/ contains page images, pdfinfo text and evidence.json. The source PDF is untouched.
+- source/ contains page images, pdfinfo text and evidence.json. Scans keep their own resolution, up to 4000 pixels on the long edge. Other PDFs are drawn at 200 dpi. The source PDF is untouched.
 - run-…/draft/ and run-…/corrected/ contain score.musicxml, score.pdf, images, evidence.json and comparison.json when successful. Offline runs use local/. Check invalid.txt for a rejected response.
+- work-…/ in those folders is what the model's Python worked on, with one folder per attempt. The .log file next to it has every program it ran and the output.
 - comparison.json lists missing and extra glyphs, displaced symbols, path changes, estimated measure differences, page differences and timing warnings. The first page entry contains score-wide timing checks. Changed pixels measure alignment, not musical accuracy.
 
 ## Portable setup
@@ -136,6 +139,7 @@ python test_local.py /path/to/score.pdf /path/to/score.musicxml
 - scorecheck.py implements the Tk interface. providers.py connects directly to [OpenAI](https://developers.openai.com/api/docs/guides/images-vision), [Google](https://ai.google.dev/gemini-api/docs/image-understanding) and [Anthropic](https://platform.claude.com/docs/en/build-with-claude/vision).
 - notation.py generalizes the original PDF coordinate analysis and comparison scripts. It works best with embedded SMuFL glyphs, horizontal five-line staves and a piano grand staff. It groups aligned heads, infers pitches from clefs and staff positions, estimates duration from flags, beams and dots, and suggests simple voice assignments. Multi-voice writing, accidentals, ties, clef changes and complex rhythms need visual review. It does not include a hard-coded transcription.
 - Scans, outlines and nonstandard encodings may yield few or no useful glyphs. The model still receives the page images. Page reflow and differences in fonts, margins or staff scale can overwhelm geometric comparisons. A zero count does not certify a transcription.
+- tool.mjs is the model's sandboxed Python.
 - sections.py splits long drafts between measures and joins the corrected sections. Run `python test_sections.py` to test it offline.
 - pipeline.py contains the prompt, Poppler and MuseScore commands, XML parsing and timing checks. The bundled [W3C MusicXML 4.0 schemas](https://github.com/w3c/musicxml/tree/v4.0/schema) retain their original notices. Validation checks structure. Pickup measures, tuplets and complex meters can require manual review.
 

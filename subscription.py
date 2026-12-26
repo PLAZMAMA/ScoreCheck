@@ -162,9 +162,20 @@ class Subscription:
     def models(self):
         return self.call("models")
 
-    def generate(self, prompt, files):
+    # The model's Python runs only inside macOS's sandbox. Elsewhere it gets no tool.
+    tools = sys.platform == "darwin" and Path("/usr/bin/sandbox-exec").exists()
+
+    def generate(self, prompt, files, work=None):
+        params = {}
+        if work:
+            roots = {os.path.realpath(p) for p in (sys.prefix, sys.base_prefix)}
+            brew = ("/opt/homebrew/Cellar", "/opt/homebrew/opt", "/opt/homebrew/lib")
+            if any(r.startswith("/opt/homebrew/") for r in roots):
+                roots.update(brew)  # a Homebrew Python loads libraries from these
+            python = {"exe": sys.executable, "roots": sorted(roots)}
+            params["tools"] = {"work": str(work.resolve()), "python": python}
         return self.call(
-            "generate", prompt=prompt, files=[str(p.resolve()) for p in files]
+            "generate", prompt=prompt, files=[str(p.resolve()) for p in files], **params
         )
 
 

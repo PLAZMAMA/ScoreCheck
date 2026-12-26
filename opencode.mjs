@@ -1,9 +1,12 @@
 // OpenCode v2 Promise SDK. Sign-in and credential storage stay with OpenCode.
 import { OpenCode } from '@opencode/client';
+import { connectClientMcp } from '@opencode/client/mcp';
 import { Service } from '@opencode/client/service';
-import { readFile } from 'node:fs/promises';
+import { copyFile, readFile, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+import { pythonTool, readOwn } from './tool.mjs';
 
 export function choose(integrations, provider) {
   let integration, method;
@@ -45,10 +48,44 @@ export async function finished(api, ref, total=3600000, turn=240000) {
   }
 }
 
-export async function generate(api, location, model, text, files) {
+const DIRECT='Respond directly with XML. Do not use tools or access local files.\n';
+const TOOLS=`You have one tool, python. Its work folder holds the attached images at full size as score-1.png, score-2.png and so on, in attachment order. It also holds draft.musicxml if there is a draft, and rejected.txt if your previous attempt was rejected.
+Use the tool to debug, not only your eyes. Crop and enlarge every system of the original pages and look at it. Where something is unclear, measure it in the pixels: noteheads against staff lines, stems, each beam level, dots, rests. To compare a render with the original, put both crops of the same measures in one view, original on top. Check by program that every voice in every measure adds up.
+Edit a copy of the draft by program and save the complete result as corrected.musicxml in the work folder. Where the instructions below ask you to return the XML, save that file instead and reply only DONE.
+`;
+
+// Offers the tool to this location. OpenCode asks for the tool list once it has connected.
+export async function connect(server, location, tool, wait=20000) {
+  let asked;
+  const ready=new Promise(done=>{asked=done;});
+  const link=connectClientMcp({url:server.url,headers:server.headers,name:'sheet',directory:location.directory,
+    get tools() { asked(true); return [tool]; }});
+  if(!await Promise.race([ready,sleep(wait,false,{ref:false})])) {
+    await link.close();
+    throw Error('OpenCode did not connect the Python tool.');
+  }
+  await sleep(500);  // OpenCode registers the tool after our reply
+  return link;
+}
+
+export async function generate(api, location, model, text, files, tools) {
+  // OpenCode shrinks images to 2000 pixels unless told otherwise.
+  await writeFile(join(location.directory,'opencode.json'),JSON.stringify({media:{image:{max_width:4000,max_height:4000}}}));
+  const copies=tools ? files.map((_,index)=>join(tools.work,`score-${index+1}.png`)) : [];
+  await Promise.all(copies.map((copy,index)=>copyFile(files[index],copy)));
+  const link=tools && await connect(tools.server,location,pythonTool(tools.work,tools.python));
+  try { return await converse(api,location,model,text,files,tools); }
+  finally {
+    await link?.close();
+    await Promise.all(copies.map(copy=>rm(copy,{recursive:true,force:true})));
+  }
+}
+
+async function converse(api, location, model, text, files, tools) {
   const session=await api.session.create({
     location, title:'ScoreCheck transcription',model,
-    permissions:[{action:'*',resource:'*',effect:'deny'}]
+    permissions:[{action:'*',resource:'*',effect:'deny'},
+      ...(tools ? [{action:'sheet_python',resource:'*',effect:'allow'}] : [])]
   });
   const ref={sessionID:session.id};
   let running=false;
@@ -62,12 +99,14 @@ export async function generate(api, location, model, text, files) {
       uri:'data:image/png;base64,'+(await readFile(path)).toString('base64')
     })));
     running=true;
-    await api.session.prompt({...ref,text:'Respond directly with XML. Do not use tools or access local files.\n'+text,files:images});
+    await api.session.prompt({...ref,text:(tools ? TOOLS : DIRECT)+text,files:images});
     await finished(api,ref);
     running=false;
     const {data}=await api.message.list({...ref,order:'desc',limit:50});
     const failure=data.find(m=>m.error);
     if(failure) throw Error(failure.error.message || 'OpenCode generation failed.');
+    const saved=tools && await readOwn(join(tools.work,'corrected.musicxml'));
+    if(saved) return saved.toString('utf8');
     const answer=data.find(m=>m.type==='assistant' && m.content.some(c=>c.type==='text'));
     if(!answer) throw Error('OpenCode returned no assistant text. Check model availability and image support.');
     if(answer.finish==='length') throw Error('OpenCode reached the model output limit. Try fewer pages.');
@@ -141,7 +180,7 @@ export async function dispatch(api, location, req) {
     if(!entry.models.length)throw Error('No enabled image-input chat models found. Check the connection and vision capabilities in OpenCode.');
     if(req.action==='models')return entry.models;
     if(req.action!=='generate'||!entry.models.includes(req.model.split('#')[0]))throw Error('The selected model is unavailable for this provider. Refresh models.');
-    return generate(api,location,choice(models.data,req.model),req.prompt,req.files);
+    return generate(api,location,choice(models.data,req.model),req.prompt,req.files,req.tools);
   }
   const {integration,method}=choose(integrations,req.provider);
   if(req.action==='login') return {id:integration.id,method:method.id};
@@ -157,7 +196,7 @@ export async function dispatch(api, location, req) {
   if(req.action==='models')return catalog.map(label);
   const selected=req.action==='generate' && choice(catalog,req.model);
   if(!selected)throw Error('Refresh models and select an available vision model.');
-  return generate(api,location,selected,req.prompt,req.files);
+  return generate(api,location,selected,req.prompt,req.files,req.tools);
 }
 
 async function main(){
@@ -165,7 +204,9 @@ async function main(){
   const req=JSON.parse(input);
   const ep=await Service.ensure();
   if(!['localhost','127.0.0.1','[::1]'].includes(new URL(ep.url).hostname))throw Error('A local OpenCode service is required.');
-  const api=OpenCode.make({baseUrl:ep.url,headers:Service.headers(ep)});
+  const headers=Service.headers(ep);
+  const api=OpenCode.make({baseUrl:ep.url,headers});
+  if(req.tools) req.tools.server={url:ep.url,headers};
   return dispatch(api,{directory:process.cwd()},req);
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){

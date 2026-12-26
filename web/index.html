@@ -33,7 +33,7 @@ button:disabled { opacity: .5; cursor: default; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .wide { width: 100%; margin-top: 6px; }
-#signin { background: #000; border-color: #fff4; color: #fff; font-weight: 600; }
+#signin { display: block; padding: 7px 12px; border: 1px solid #fff4; border-radius: 6px; background: #000; color: #fff; font-weight: 600; text-align: center; text-decoration: none; }
 #signin img { width: 20px; height: 20px; margin-right: 6px; vertical-align: -5px; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; }
 a { color: var(--accent); }
@@ -72,25 +72,26 @@ td:nth-child(2) { padding: 0 8px; color: var(--soft); white-space: nowrap; }
     <p id="info" class="soft">Local preview • No upload</p>
 
     <h2>2 &nbsp; Correction</h2>
-    <label>Correct homr's draft with <select id="provider"></select></label>
+    <label>Correct homr's draft with <select id="provider"><option>Loading…</option></select></label>
     <p id="about" class="soft"></p>
-    <button id="signin" class="wide" type="button" data-oai-siwc-button><img src="chatgpt.svg" alt="">Continue with ChatGPT</button>
-    <div id="account">
+    <a id="signin" class="wide" target="_blank" rel="opener" data-oai-siwc-button hidden><img src="chatgpt.svg" alt="">Continue with ChatGPT</a>
+    <div id="account" hidden>
       <p>Using ChatGPT plan<br><span id="email" class="soft"></span></p>
+      <p>Uses GPT-6.3 Astra at medium thinking effort.</p>
       <div class="row"><a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">Manage usage ↗</a>
         <button id="signout" type="button">Sign out</button></div>
     </div>
-    <div id="keyfields">
+    <div id="keyfields" hidden>
       <label>API key • held in memory <input id="key" type="password" autocomplete="off" spellcheck="false"></label>
       <div class="row"><a id="getkey" target="_blank" rel="noopener noreferrer">Get key ↗</a>
         <button id="connect" type="button">Connect</button></div>
     </div>
-    <label id="modelfield">Vision model ID <input id="model" list="models" autocomplete="off" spellcheck="false"></label>
+    <label id="modelfield" hidden>Vision model ID <input id="model" list="models" autocomplete="off" spellcheck="false"></label>
     <datalist id="models"></datalist>
-    <label id="limitfield">Max output tokens <input id="limit" type="number" min="1024" max="128000" value="32768"></label>
+    <label id="limitfield" hidden>Max output tokens <input id="limit" type="number" min="1024" max="128000" value="32768"></label>
 
     <h2>3 &nbsp; Transcribe and verify</h2>
-    <button id="convert" class="wide primary" type="button" disabled></button>
+    <button id="convert" class="wide primary" type="button" disabled>Convert with homr</button>
     <button id="compare" class="wide" type="button" disabled>Compare existing XML locally…</button>
     <button id="save" class="wide" type="button" disabled>Download MusicXML</button>
     <button id="archive" class="wide" type="button" disabled>Download all results (.zip)</button>

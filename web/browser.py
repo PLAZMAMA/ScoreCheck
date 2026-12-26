@@ -127,12 +127,16 @@ class Fetch:
                 )
             )
         except JsException as exc:
-            raise RuntimeError(f"No answer from {urlsplit(req.full_url).netloc}. {exc}") from exc
+            raise RuntimeError(
+                f"Your browser could not reach {urlsplit(req.full_url).netloc}. If you use Privacy Badger or "
+                f"another blocker, turn it off for this page and try again. Otherwise check your connection.\n{exc}"
+            ) from exc
         body = response.body.to_bytes()
         if not response.ok:
-            reason = response.reason or body.decode(errors="replace")  # HTTP/2 has no reason
+            text = body.decode(errors="replace")
+            reason = text if text.startswith("{") else response.reason or text  # HTTP/2 has no reason
             raise HTTPError(req.full_url, response.status, reason, {}, io.BytesIO(body))
-        if response.type.startswith("text/event-stream"):
+        if req.data and b'"stream": true' in req.data:  # OpenAI may not label the stream as one
             body = json.dumps(finished(body)).encode()
         return io.BytesIO(body)
 
@@ -144,9 +148,9 @@ def finished(stream):
     """An OpenAI event stream as the single response it would be without streaming."""
     text = ""
     for line in stream.splitlines():
-        if not line.startswith(b"data: {"):
+        if not re.match(rb"data: *\{", line):
             continue
-        event = json.loads(line[6:])
+        event = json.loads(line[5:])
         kind = event["type"]
         if kind == "response.output_text.delta":
             text += event["delta"]
@@ -155,7 +159,9 @@ def finished(stream):
             return {"status": kind.removeprefix("response."), "output": [{"content": content}]}
         elif kind in ("response.failed", "error"):
             error = event.get("response", event).get("error") or event
-            raise RuntimeError("OpenAI stopped. " + str(error.get("message") or error.get("code")))
+            raise RuntimeError(f"OpenAI stopped. {error.get('message') or ''} ({error.get('code')})")
+    if not text:
+        raise RuntimeError(f"OpenAI sent no answer. Its reply began: {stream[:300].decode(errors='replace')!r}")
     raise RuntimeError("OpenAI's answer broke off. Try again.")
 
 
@@ -163,12 +169,13 @@ def finished(stream):
 # https://developers.openai.com/siwc/token-sharing-open-source
 
 account = {}  # client, key, refresh, expires. In memory: OpenAI bars tokens from browser storage
+route = "https://"  # or serve.py's relay
 
 
 def oauth(path, **form):
     return Fetch().open(
         urllib.request.Request(
-            "https://auth.openai.com/api/accounts/oauth/" + path,
+            route + "auth.openai.com/api/accounts/oauth/" + path,
             urlencode(form).encode(),
             {"Content-Type": "application/x-www-form-urlencoded"},
         ),
@@ -198,22 +205,35 @@ def forget():
 
 
 class ChatGPT(Client):
-    """OpenAI's API on the user's plan, which must stream and takes no output limit."""
+    """OpenAI's API on the user's plan, which must stream and takes no output limit.
 
-    def __init__(self, model=""):
-        super().__init__("OpenAI", account["key"], model, 32768)
+    Always GPT-6.3 Astra at medium effort. index.html and app.js tell the user so.
+    """
+
+    def __init__(self):
+        super().__init__("OpenAI", account["key"], "gpt-6.3-astra", 32768)
+        self.url = self.url.replace("https://", route)
 
     def request(self, path, data=None):
         if account["expires"] < time() + 300:
             tokens(account["client"], grant_type="refresh_token", refresh_token=account["refresh"])
         self.key = account["key"]
-        if data:
-            data["stream"] = True
-            del data["max_output_tokens"]
-        return super().request(path, data)
+        if not data:
+            return super().request(path)
+        data.update(stream=True, reasoning={"effort": "medium"})
+        del data["max_output_tokens"]
+        try:
+            return super().request(path, data)
+        except RuntimeError as exc:
+            if any(sign in str(exc) for sign in ("HTTP 429", "usage_limit", "rate_limit", "quota")):
+                raise RuntimeError(
+                    "You reached a ChatGPT usage limit, either your plan's or the one set for this app. "
+                    f"Check it under Manage usage, or choose homr only.\n{exc}"
+                ) from None
+            raise RuntimeError(f"GPT-6.3 Astra at medium effort did not work. {exc}") from None
 
-    def models(self):
-        return [m["slug"] for m in self.request("/models")["models"] if m["visibility"] == "list"]
+    def available(self):
+        return any(m["slug"] == self.model for m in self.request("/models")["models"])
 
 
 # Actions. worker.js calls these with the message from the page.
@@ -255,6 +275,8 @@ def models(provider, key):
 
 
 def signin(client, code, verifier, redirect, nonce):
+    global route
+    route = run_sync(js.findRelay())
     reply = tokens(
         client,
         grant_type="authorization_code",
@@ -271,7 +293,7 @@ def signin(client, code, verifier, redirect, nonce):
     if "chatgpt.tokens.use.direct" not in reply["scope"].split():
         forget()
         raise RuntimeError("Signed in, but without permission to use your ChatGPT plan. Try again and allow it.")
-    send("signedin", client=client, email=claims.get("email", ""), models=ChatGPT().models())
+    send("signedin", client=client, email=claims.get("email", ""), available=ChatGPT().available())
 
 
 def signout():
@@ -290,7 +312,7 @@ def convert(provider, key, model, limit):
     if not provider:
         run(["Draft"])
     elif provider == "ChatGPT":
-        run(["Draft", "Correction"], client=ChatGPT(model))
+        run(["Draft", "Correction"], client=ChatGPT())
     else:
         run(["Draft", "Correction"], client=Client(provider, key, model, limit))
 

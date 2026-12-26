@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {choose, checkConnection, dispatch, finished, choice} from './opencode.mjs';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { pythonTool, readOwn } from './tool.mjs';
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, realpath, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -80,3 +82,37 @@ assert.deepEqual(choice(efforts,'openai/vision#xhigh'),{id:'vision',providerID:'
 assert.equal(choice(efforts,'openai/other#xhigh'),undefined);
 assert.throws(()=>choice(efforts,'openai/vision#extreme'),/Choices: high, xhigh/);
 console.log('Effort selection passed.');
+
+// The model's Python: useful inside its folder, blind outside it, and unable to pass a link off as its result.
+if(process.platform==='darwin') {
+  const root=await realpath(await mkdtemp(join(tmpdir(),'scorecheck-tool-')));
+  try {
+    const work=join(root,'work'), secret=join(root,'answer.musicxml');
+    await mkdir(work);
+    await writeFile(secret,'the answer');
+    const [exe,...roots]=execFileSync('python3',['-c','import os,sys;print(sys.executable,*{os.path.realpath(p) for p in (sys.prefix,sys.base_prefix)},sep="\\n")'],{encoding:'utf8'}).trim().split('\n');
+    if(roots.some(r=>r.startsWith('/opt/homebrew/'))) roots.push('/opt/homebrew/Cellar','/opt/homebrew/opt','/opt/homebrew/lib');
+    const tool=pythonTool(work,{exe,roots},4000);
+    const say=async code=>(await tool.handler({code})).content;
+    assert.equal((await say('open("a.txt","w").write("kept"); print(6*7)'))[0].text.trim(),'42');
+    assert.equal((await say('print(open("a.txt").read())'))[0].text.trim(),'kept');
+    const blocked=[`open(${JSON.stringify(secret)}).read()`,`import os; os.listdir(${JSON.stringify(root)})`,
+      `open(${JSON.stringify(join(root,'new'))},"w")`,`import os; os.link(${JSON.stringify(secret)},"hard")`,
+      `import subprocess; subprocess.run(["/bin/cat",${JSON.stringify(secret)}],check=True)`,
+      `import os; os.kill(${process.pid},0)`,'import socket; socket.create_connection(("127.0.0.1",9),2)'];
+    for(const code of blocked) {
+      const [{text}]=await say(code+'\nprint("ESCAPED")');
+      assert.ok(!text.includes('ESCAPED') && !text.includes('the answer'),code);
+      assert.match(text,/not permitted|non-zero exit/i,code);
+    }
+    await say(`import os; os.symlink(${JSON.stringify(secret)},"corrected.musicxml"); os.symlink(${JSON.stringify(secret)},"view.png")`)
+      .then(content=>assert.equal(content.length,1));
+    assert.equal(await readOwn(join(work,'corrected.musicxml')),null);
+    const seen=await Promise.all([1,2].map(n=>say(`open("view.png","w").write("image ${n}")`)));
+    assert.deepEqual(seen.map(c=>Buffer.from(c[2].data,'base64').toString()),['image 1','image 2']);
+    assert.match((await say('import time; print("start",flush=True); time.sleep(60)'))[0].text,/start[^]*Stopped after 4 seconds/);
+    assert.ok((await say('print("x"*50000)'))[0].text.length<20100);
+    assert.match(await readFile(join(root,'work.log'),'utf8'),/print\(6\*7\)/);
+    console.log('Python tool and sandbox passed.');
+  } finally {await rm(root,{recursive:true,force:true})}
+}

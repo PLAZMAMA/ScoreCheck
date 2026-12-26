@@ -7,8 +7,9 @@ let index = 0, zoom = 1;
 let xml = null;       // latest validated MusicXML
 let unsaved = false;  // results exist only in this tab
 let busy = true;
-let plan = null;      // the signed-in ChatGPT account: { email, models }
+let plan = null;      // the signed-in ChatGPT account: { email, available }
 let pending = null;   // the ChatGPT sign-in under way
+const NO_ASTRA = 'Your ChatGPT plan does not offer GPT-6.3 Astra, which ScoreCheck uses. Choose homr only or an API key instead.';
 let rows = [], started = null;
 
 function say(text, error = false) {
@@ -136,15 +137,14 @@ function resetProvider() {
   const choice = $('provider').value;
   const chatgpt = choice === 'ChatGPT', key = choice in providers;
   $('key').value = '';
-  $('model').value = key ? providers[choice].model : plan?.models[0] ?? '';
-  $('models').replaceChildren(...(chatgpt && plan ? plan.models : []).map(id => new Option(id)));
+  $('model').value = key ? providers[choice].model : '';
+  $('models').replaceChildren();
   $('getkey').href = key ? providers[choice].keys : '';
   $('email').textContent = plan?.email ?? '';
   $('signin').hidden = !chatgpt || !local || plan;
   $('account').hidden = !chatgpt || !plan;
-  $('keyfields').hidden = $('limitfield').hidden = !key;
-  $('modelfield').hidden = !key && !(chatgpt && plan);
-  $('convert').textContent = choice ? 'Convert + correct • 2 passes' : 'Convert with homr';
+  $('keyfields').hidden = $('modelfield').hidden = $('limitfield').hidden = !key;
+  $('convert').textContent = choice ? 'Convert + correct' : 'Convert with homr';
   $('about').textContent = !choice ? 'No account needed. The score stays in this tab.'
     : key ? 'Sends the score to the provider. Charges may apply.'
     : local ? 'Sends the score to OpenAI and uses your ChatGPT plan, not an API key.'
@@ -158,37 +158,39 @@ const encode = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)))
   .replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
 const random = () => encode(crypto.getRandomValues(new Uint8Array(32)));
 
-$('signin').onclick = async () => {
-  const popup = open('', 'chatgpt', 'width=520,height=760');
-  if (!popup) return say('Your browser blocked the ChatGPT window. Allow pop-ups for this page and try again.', true);
+const saved = (() => { try { return localStorage; } catch { return {}; } })();  // site data can be blocked
+
+// A plain link, ready before the click: browsers block or hide windows that scripts open.
+async function prepareSignin() {
   // Neither of these is a secret. OpenAI wants both reused, so each sign-in is not a new app.
-  localStorage.host ??= 'urn:uuid:' + crypto.randomUUID();
-  const client = localStorage.client;
+  saved.host ??= 'urn:uuid:' + crypto.randomUUID();
+  const client = saved.client;
   pending = { client, state: random(), nonce: random(), verifier: random(), redirect: new URL('callback.html', location.href).href };
-  popup.location = 'https://auth.openai.com/api/accounts/authorize?' + new URLSearchParams({
+  const { state, nonce, verifier, redirect } = pending;
+  $('signin').href = 'https://auth.openai.com/api/accounts/authorize?' + new URLSearchParams({
     ...(client ? { client_id: client } : { client_id: 'dynamic_agent_client', agent_name_hint: 'ScoreCheck' }),
-    ext_agent_host_id: localStorage.host,
+    ext_agent_host_id: saved.host,
     response_type: 'code',
-    redirect_uri: pending.redirect,
+    redirect_uri: redirect,
     scope: 'openid profile email offline_access resource.invoke chatgpt.tokens.use.direct',
     resource: 'https://api.openai.com/v1',
-    state: pending.state,
-    nonce: pending.nonce,
+    state,
+    nonce,
     code_challenge_method: 'S256',
-    code_challenge: encode(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(pending.verifier))),
+    code_challenge: encode(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))),
   });
-  say('Finish signing in in the ChatGPT window.');
-};
+}
+if (local) prepareSignin();
+$('signin').onclick = () => say('Finish signing in in the ChatGPT tab.');
 new BroadcastChannel('chatgpt').onmessage = ({ data }) => {  // from callback.html
   const reply = new URLSearchParams(data);
   if (!pending || reply.get('state') !== pending.state) return;
   const { client, verifier, redirect, nonce } = pending;
   const issued = reply.get('client_id') ?? client;
-  pending = null;
-  if (!reply.get('code') || !issued || (client && issued !== client)) {
-    delete localStorage.client;
-    return say('ChatGPT sign-in was not completed. ' + (reply.get('error_description') ?? reply.get('error') ?? ''), true);
-  }
+  const failed = !reply.get('code') || !issued || (client && issued !== client);
+  if (failed) delete saved.client;
+  prepareSignin();  // for the next attempt
+  if (failed) return say('ChatGPT sign-in was not completed. ' + (reply.get('error_description') ?? reply.get('error') ?? ''), true);
   say('Signing in to ChatGPT…');
   send('signin', issued, reply.get('code'), verifier, redirect, nonce);
 };
@@ -216,7 +218,9 @@ $('compare').onclick = () => pick('.musicxml,.xml', (_, data) => send('compare',
 $('convert').onclick = () => {
   const choice = $('provider').value;
   if (choice === 'ChatGPT' && !plan) return say('Sign in to ChatGPT first.', true);
+  if (choice === 'ChatGPT' && !plan.available) return say(NO_ASTRA, true);
   if (choice in providers && !$('key').value.trim()) return say('Enter an API key first.', true);
+  if (choice in providers && !$('model').value.trim()) return say('Choose a model first.', true);
   send('convert', choice, $('key').value, $('model').value, $('limit').value);
 };
 $('save').onclick = () => download(xml, name + '.musicxml', 'application/vnd.recordare.musicxml+xml');
@@ -253,13 +257,15 @@ const on = {
   },
   signedin(m) {
     plan = m;
-    localStorage.client = m.client;
+    saved.client = m.client;
     if ($('provider').value === 'ChatGPT') resetProvider();
-    say("Signed in. You're using your ChatGPT plan. Choose a model that supports images.");
+    if (plan.available) say('Signed in. ScoreCheck uses GPT-6.3 Astra at medium thinking effort on your ChatGPT plan.');
+    else say(NO_ASTRA, true);
   },
   signedout() {
     plan = null;
-    delete localStorage.client;  // so the next sign-in can be another account
+    delete saved.client;  // so the next sign-in can be another account
+    prepareSignin();
     if ($('provider').value === 'ChatGPT') resetProvider();
   },
   newrun() {

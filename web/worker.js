@@ -50,7 +50,6 @@ self.request = async (url, options, seconds) => {
     for (let part; !(part = await wait(reader.read())).done;) parts.push(part.value);
     return {
       ok: response.ok, status: response.status, reason: response.statusText,
-      type: response.headers.get('content-type') ?? '',
       body: new Uint8Array(await new Blob(parts).arrayBuffer()),
     };
   } finally { clearTimeout(timer); }
@@ -78,6 +77,13 @@ await micropip.install(
   return py.pyimport('browser').handle;
 })();
 started.catch(error => postMessage({ kind: 'fatal', text: String(error.message || error) }));
+
+// serve.py passes ChatGPT requests on, because blockers stop them in the browser. It answers 401: no key sent.
+self.findRelay = async () => {
+  const relay = new URL('../openai/', import.meta.url);
+  const response = await fetch(relay).catch(() => null);
+  return response?.status === 401 ? relay.href : 'https://';
+};
 
 // One at a time: a ChatGPT sign-in can finish while a conversion is running.
 let last = started;
