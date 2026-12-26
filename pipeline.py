@@ -162,7 +162,10 @@ The time in every voice must add up to the meter. Where a voice is silent and no
 
 
 SECTION = """
-This long score is corrected in {count} sections that a program joins afterwards. The draft above holds only section {n}, measures {start} to {end}. Images and feedback can extend beyond this section. Use them only for this section. Where these instructions ask for the complete score, they mean this complete section: return one score-partwise document with every measure from {start} to {end} and no others, numbered from {start}. State divisions, key, time, staves and both clefs in its first measure even if they are not printed there. Keep the draft's voice numbers. If a tie, slur or hairpin crosses the edge of the section, write only the end that falls inside it.
+This long score is corrected in {count} sections that a program joins afterwards. The draft above holds only section {n}, measures {start} to {end}. Images and feedback can extend beyond this section. Use them only for this section. Where these instructions ask for the complete score, they mean this complete section: return one score-partwise document with every measure from {start} to {end}, numbered from {start}, and none from a neighbouring section. The draft can lack a measure: if the original shows one inside this section that the draft skips, add it and number on. State divisions, key, time, staves and both clefs in its first measure even if they are not printed there. Keep the draft's voice numbers. If a tie, slur or hairpin crosses the edge of the section, write only the end that falls inside it.
+"""
+
+LAST_SECTION = """This is the last section, so it runs to the very end of the original, even past measure {end}. Look at what follows the draft's last measure on the page. If there are more measures, add them, including a blank one after a final barline or repeat sign. Write a blank measure with its barlines and forward only.
 """
 
 
@@ -383,7 +386,8 @@ def run_pass(
         start = 0
         for n, measures in enumerate(sections, 1):
             part = standalone(whole_draft, measures)
-            text = correction(part, start, start + len(measures)) + SECTION.format(
+            edge = LAST_SECTION if n == len(sections) else ""
+            text = correction(part, start, start + len(measures)) + (SECTION + edge).format(
                 count=len(sections),
                 n=n,
                 start=measures[0].get("number"),

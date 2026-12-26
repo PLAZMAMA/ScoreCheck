@@ -73,11 +73,15 @@ class ScanTests(unittest.TestCase):
             provider = 'mock'
             tools = False
             fail = True
+            ending = False
             def generate(inner,prompt,files):
                 calls.append((prompt,files))
                 if inner.fail and len(calls)==2:
                     raise RuntimeError("HTTP 429 sensitive text")
-                return prompt.split('Draft:\n')[1].split('</score-partwise>')[0]+'</score-partwise>'
+                xml = prompt.split('Draft:\n')[1].split('</score-partwise>')[0]+'</score-partwise>'
+                if inner.ending and 'This is the last section' in prompt:
+                    xml = xml.replace('</part>','<measure number="4"><forward><duration>3</duration></forward></measure></part>')
+                return xml
         c=Client()
         def run(name):
             src = ([self.file],[self.blank])
@@ -114,6 +118,11 @@ class ScanTests(unittest.TestCase):
         calls.clear()
         run('different-settings')
         self.assertEqual(len(calls),3)
+        # The draft can miss a blank last measure. Only the last section may go past the draft's end.
+        c.ending = True
+        c.model='example#low'
+        joined=run('blank-ending')
+        self.assertEqual([m.get('number') for m in ET.fromstring(joined["xml"]).findall("part/measure")],list("1234"))
 
 
 if __name__ == '__main__':
