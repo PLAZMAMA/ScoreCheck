@@ -101,6 +101,13 @@ async function open() {
 
 async function alone() {
   const page = await open();
+  const theme = () => page.getAttribute('html', 'data-theme');
+  await page.goto(`${SITE}?theme=dark`);
+  assert.equal(await theme(), 'dark');
+  await page.click('#theme');
+  assert.equal(await theme(), 'light');
+  assert.equal(page.url(), `${SITE}?theme=light`);
+  await page.setInputFiles('#file', { name: 'My waltz.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') });
   const drop = async name => page.dispatchEvent('body', 'drop', { dataTransfer: await page.evaluateHandle(name => {
     const data = new DataTransfer();
     data.items.add(new File(['%PDF-1.4'], name));

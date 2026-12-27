@@ -13,6 +13,10 @@
   --accent: light-dark(#1c69b3, #6db3f2); --on-accent: light-dark(#fff, #0d1114);
   --good: light-dark(#17734f, #4fc796); --bad: light-dark(#bf3323, #ff8a7a);
 }
+:root[data-theme=light] { color-scheme: light; }
+:root[data-theme=dark] { color-scheme: dark; }
+#theme { float: right; }
+#fields { clear: both; }  /* a fieldset beside a float shrinks */
 * { box-sizing: border-box; }
 body { margin: 0; height: 100dvh; display: grid; grid-template-columns: 300px minmax(0, 1fr) 310px;
   background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, sans-serif; }
@@ -62,9 +66,11 @@ td:nth-child(2) { padding: 0 8px; color: var(--soft); white-space: nowrap; }
   #desk { height: 75dvh; }
 }
 </style>
+<script src="theme.js"></script>
 </head>
 <body>
 <aside id="controls">
+  <button id="theme" type="button"></button>
   <h1>ScoreCheck</h1>
   <fieldset id="fields" disabled>
     <h2>1 &nbsp; Source score</h2>

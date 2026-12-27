@@ -72,6 +72,10 @@ try {
 
   await page.goto('http://127.0.0.1:8799/web/');
   assert.ok(await page.isHidden('#signin'));  // nothing to click before it works
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.click('#theme');
+  assert.equal(page.url(), 'http://127.0.0.1:8799/web/?theme=dark');
+  assert.equal(await page.getAttribute('html', 'data-theme'), 'dark');
   await page.waitForSelector('#fields:enabled', { timeout: 120000 });
 
   assert.equal(await page.inputValue('#provider'), '');

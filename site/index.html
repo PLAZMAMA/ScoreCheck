@@ -17,6 +17,8 @@
 }
 :root[data-theme=light] { color-scheme: light; }
 :root[data-theme=dark] { color-scheme: dark; }
+#theme { float: right; margin: 16px 16px 0 0; font-size: .875rem; }
+.framed #theme { display: none; }  /* the app chooses */
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; min-height: 100dvh; padding: 24px 12px; background: var(--page); color: var(--ink); font: 16px/1.45 system-ui, sans-serif; }
@@ -75,10 +77,12 @@ progress { width: 100%; accent-color: var(--accent); }
 .framed #result { display: flex; flex-direction: column; min-height: 0; }
 .framed #pages { max-height: none; }
 </style>
+<script src="../web/theme.js"></script>
 <script>if (parent !== self) document.documentElement.className = 'framed';</script>
 </head>
 <body>
 <main id="main" tabindex="-1">
+  <button id="theme" type="button"></button>
   <h1>ScoreCheck</h1>
   <div id="body">
     <p id="error" class="error" role="alert" hidden></p>

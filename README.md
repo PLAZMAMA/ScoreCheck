@@ -152,6 +152,8 @@ The page loads pipeline.py, generation.py, verification.py, score_events.py, sca
 
 To host it, upload those files and `web/` with the same layout to any static host that accepts 53 MB files. homr is AGPL-3.0 and the MuseScore build is GPL, so check their terms before you make it public. The simple page below is ready to host.
 
+Both this page and the simple one below follow the system's light or dark theme. The button at the top switches it, and `?theme=light` or `?theme=dark` in the address chooses it.
+
 `web/test.mjs` runs the page in Chrome with simulated providers and ChatGPT sign-in. Its first lines show how.
 
 ## Simple page and hosted site

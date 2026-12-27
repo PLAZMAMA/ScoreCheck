@@ -1,7 +1,7 @@
 // The simple page: choose a PDF and a model, watch the progress, get the score. converter.js does the work.
 //
 // Another app can show it in a frame (_headers says which). They talk by messages:
-//   in:  { kind: 'hello', theme: 'light' | 'dark' }, whenever the app shows the frame
+//   in:  { kind: 'hello', theme: 'light' | 'dark' }, whenever the app shows the frame. ?theme= in the frame's address wins over it.
 //   out: { kind: 'ready' }, the answer to hello; { kind: 'height', height }, what the page would fill (the app sets the limit);
 //        { kind: 'busy', busy }, while leaving would lose a conversion or its score; { kind: 'score', name, xml: Uint8Array }, to play; { kind: 'close' }, on Escape
 import { account, askOnPlan, onSignIn, signInUrl, signOut } from './chatgpt.js';
@@ -154,6 +154,8 @@ async function convert() {
 }
 
 $('model').onchange = pick;
+// The theme button may have changed the address since pick().
+$('loopback').onclick = () => { $('loopback').href = location.href.replace('localhost', '127.0.0.1'); };
 $('runlocal').onclick = () => {  // the link downloads. A Mac blocks the launcher before it can say anything, so the page explains.
   $('steps').hidden = false;
   $('steps').focus();
@@ -210,7 +212,7 @@ addEventListener('message', ({ data, source, origin }) => {
   if (parent === self || source !== parent || data?.kind !== 'hello') return;
   tell = message => parent.postMessage(message, origin);
   framed = true;
-  document.documentElement.dataset.theme = data.theme;
+  if (!/^(light|dark)$/.test(new URLSearchParams(location.search).get('theme'))) document.documentElement.dataset.theme = data.theme;
   $('play').hidden = !result || !!stop;
   tell({ kind: 'ready' });
   fit();
