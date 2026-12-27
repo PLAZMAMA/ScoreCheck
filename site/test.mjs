@@ -131,12 +131,21 @@ async function alone() {
   assert.ok(await page.isVisible('#convert'));
 }
 
-// Away from the user's own computer, a ChatGPT plan can't be chosen, so the page says where it can.
-async function hosted() {
-  const page = await (await browser.newContext()).newPage();
+// Away from the user's own computer, a ChatGPT plan can't be chosen, so the page offers a launcher and says how to open it.
+async function hosted(platform, says, not) {
+  const context = await browser.newContext();
+  await context.addInitScript(platform => Object.defineProperty(navigator, 'platform', { get: () => platform }), platform);
+  await context.route('https://github.com/**', route => route.fulfill({ headers: { 'content-disposition': 'attachment; filename=ScoreCheck-main.zip' }, body: 'PK' }));
+  const page = await context.newPage();
   await page.goto(SITE.replace('127.0.0.1', 'hosted.test'));
-  assert.ok(await page.isVisible('#athome'));
   assert.equal(await page.locator('#model option[value^=plan]').count(), 0);
+  assert.ok(await page.isHidden('#steps'));
+  const download = page.waitForEvent('download');
+  await page.click('#runlocal');
+  assert.equal((await download).suggestedFilename(), 'ScoreCheck-main.zip');
+  const steps = await page.innerText('#steps');  // only what shows
+  assert.match(steps, says);
+  assert.doesNotMatch(steps, not);
 }
 
 async function byKey() {
@@ -215,7 +224,8 @@ async function onPlan() {
 
 try {
   await sleep(1000);
-  await Promise.all([framed(), alone(), hosted(), byKey(), onPlan()]);
+  await Promise.all([framed(), alone(), hosted('MacIntel', /Run locally\.command[^]*Open Anyway/, /\.bat|python3/),
+    hosted('Win32', /Run locally\.bat/, /Open Anyway|python3/), hosted('Linux x86_64', /python3 web\/serve\.py site/, /Open Anyway|\.bat/), byKey(), onPlan()]);
   console.log('Site checks passed.');
 } finally {
   await browser.close();

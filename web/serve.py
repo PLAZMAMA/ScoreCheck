@@ -1,6 +1,7 @@
-"""Serve the web app on this computer and open it: python3 web/serve.py"""
+"""Serve the web app on this computer and open it: python3 web/serve.py, or python3 web/serve.py site for the simple page"""
 
 import re
+import sys
 import webbrowser
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -8,7 +9,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-URL = "http://127.0.0.1:8765/web/"  # ChatGPT returns a sign-in to 127.0.0.1, not to localhost
+URL = "http://127.0.0.1:8765/"  # ChatGPT returns a sign-in to 127.0.0.1, not to localhost
 # Privacy Badger and other blockers stop a page from reaching OpenAI, so ChatGPT requests go through here.
 RELAY = "/openai/"
 OPENAI = (
@@ -22,6 +23,8 @@ MODELS = "https://github.com/liebharc/homr/releases/download/onnx_checkpoints/"
 
 class Handler(SimpleHTTPRequestHandler):
     cache = "no-cache"  # or browsers keep showing an old version
+    # Windows can call these plain text, which browsers refuse to run.
+    extensions_map = {**SimpleHTTPRequestHandler.extensions_map, ".js": "text/javascript"}
 
     def end_headers(self):
         self.send_header("Cache-Control", self.cache)
@@ -67,10 +70,17 @@ class Handler(SimpleHTTPRequestHandler):
 
 
 def main():
+    url = URL + ("site/" if sys.argv[1:] == ["site"] else "web/")
     handler = partial(Handler, directory=Path(__file__).resolve().parents[1])
-    with ThreadingHTTPServer(("127.0.0.1", 8765), handler) as server:
-        print(f"ScoreCheck is at {URL} until you press Ctrl+C.", flush=True)
-        webbrowser.open(URL)
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", 8765), handler)
+    except OSError as exc:
+        print(f"Could not start ({exc}). If ScoreCheck is already running, it is at {url}", flush=True)
+        webbrowser.open(url)
+        return
+    with server:
+        print(f"ScoreCheck is at {url} until you press Ctrl+C.", flush=True)
+        webbrowser.open(url)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

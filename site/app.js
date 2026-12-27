@@ -26,6 +26,8 @@ const group = (label, pay, models) => {
 const of = name => MODELS.filter(m => m.provider === name);
 if (local) group('ChatGPT plan', 'plan', of('OpenAI'));
 $('athome').hidden = local;
+const os = /Mac|Win/.exec(navigator.platform)?.[0].replace('Win', 'Windows') ?? 'Linux';
+for (const el of document.querySelectorAll('[data-os]')) el.hidden = el.dataset.os !== os;
 for (const name in KEY_PAGES) group(`${name} API key`, 'key', of(name));
 
 function chosen() {
@@ -111,7 +113,7 @@ async function convert() {
     stop = null;
     unsaved = !!result;
     fail(error);
-    $('about').textContent = result?.draft ? "This is homr's own draft: the correction didn't finish." : document.querySelector('.note').textContent;
+    $('about').textContent = result?.draft ? "This is homr's own draft: the correction didn't finish." : document.querySelector('#form > .note').textContent;
     show(result ? 'result' : 'form');
   };
   stop = () => end('');
@@ -152,6 +154,10 @@ async function convert() {
 }
 
 $('model').onchange = pick;
+$('runlocal').onclick = () => {  // the link downloads. A Mac blocks the launcher before it can say anything, so the page explains.
+  $('steps').hidden = false;
+  $('steps').focus();
+};
 $('file').onchange = named;
 // A PDF can be dropped anywhere on the page. Without this, the browser would leave the page to open it.
 addEventListener('dragover', event => {

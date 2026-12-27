@@ -2,6 +2,16 @@
 
 A local Python desktop app for testing short piano PDF transcriptions. Start with one or two pages.
 
+## Run the simple page on your computer
+
+The page then offers **ChatGPT plan** sign-in, which the hosted page can't. [Download the ZIP](https://github.com/PLAZMAMA/ScoreCheck/archive/refs/heads/main.zip) and open it. It needs Python 3.9 or later.
+
+- **Mac:** double-click **Run locally.command**. **The first time, macOS blocks it.** Click **Done**, not Move to Trash. Open System Settings, choose **Privacy & Security**, scroll down and click **[Open Anyway](https://support.apple.com/en-us/102445)**. If macOS offers to install the command line developer tools, which include Python, accept and open the file again.
+- **Windows:** extract the whole ZIP, then double-click **Run locally.bat**. If Windows warns you, choose **More info**, then **Run anyway**.
+- **Linux:** run `python3 web/serve.py site` in the folder.
+
+Keep the window that opens while you use ScoreCheck. [More about the page](#simple-page-and-hosted-site).
+
 ## On this Mac
 
 Double-click **Launch ScoreCheck.command** in the extracted folder. The launcher looks for a local virtual environment, the installed Codex Python runtime and then Python on your PATH. It can use the Poppler tools in that runtime. It installs nothing. Both OpenCode modes also need Node.js and OpenCode v2. If needed, run the following from Terminal in the extracted directory.
@@ -146,13 +156,13 @@ To host it, upload those files and `web/` with the same layout to any static hos
 
 ## Simple page and hosted site
 
-`site/` is a simpler page on the same converter: choose or drop a PDF, pick a model, watch the steps, get the score. It has none of the comparison tools. It is the one to host. Locally, `python3 web/serve.py` serves it too, at http://127.0.0.1:8765/site/, without `web/get-models.sh`.
+`site/` is a simpler page on the same converter: choose or drop a PDF, pick a model, watch the steps, get the score. It has none of the comparison tools. It is the one to host. Locally, `python3 web/serve.py site` opens it at http://127.0.0.1:8765/site/, without `web/get-models.sh`.
 
 | Convert with | Models, all at extra high effort | Needs |
 |---|---|---|
 | homr only | none | Nothing. The PDF stays on the device. |
 | API key | GPT-6.3 Astra, GPT-6.2 Sol, Claude Opus 5.6, Claude Sonnet 5.6, Gemini 4 Hydrogen, Gemini 4 Neon | A key from the provider, which gets the PDF's pages and charges for them. The key stays in the tab's memory. |
-| ChatGPT plan | GPT-6.3 Astra, GPT-6.2 Sol | The page at 127.0.0.1. OpenAI returns a sign-in nowhere else, so the hosted site links to the steps for running ScoreCheck on your computer instead. |
+| ChatGPT plan | GPT-6.3 Astra, GPT-6.2 Sol | The page at 127.0.0.1. OpenAI returns a sign-in nowhere else, so the hosted site has a **Run locally** button instead. It downloads `main` from GitHub, launchers included. |
 
 It needs the same browsers as the web app. The first conversion downloads about 130 MB of homr's models, and the browser keeps them.
 
