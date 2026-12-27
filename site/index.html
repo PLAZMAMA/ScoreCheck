@@ -31,6 +31,20 @@ p { margin: 10px 0; }
 label { display: grid; gap: 6px; margin: 12px 0; font-weight: 600; }
 input, select, button { font: inherit; color: inherit; }
 label :is(input, select) { width: 100%; font-weight: 400; }
+#drop { position: relative; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; margin: 0 0 16px; padding: 12px; border: 1.5px dashed color-mix(in srgb, var(--accent), transparent 50%); border-radius: 12px; cursor: pointer; transition: background .15s, border-color .15s; }
+#drop:has(:valid) { border-style: solid; border-color: var(--line); }
+#drop:is(:hover, .over) { border-color: var(--accent); background: color-mix(in srgb, var(--accent), transparent 92%); }
+#drop.over { background: color-mix(in srgb, var(--accent), transparent 82%); }
+#drop:has(:focus-visible) { outline: 3px solid var(--accent); outline-offset: 2px; }
+#drop svg { width: 44px; padding: 9px; border-radius: 10px; background: color-mix(in srgb, var(--accent), transparent 86%); fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; transition: inherit; }
+#drop:has(:valid) svg { background: var(--accent); stroke: #fff; }
+#drop > span { min-width: 0; }
+#drop .soft { display: block; font-weight: 400; }
+#name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#browse { padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font-size: .875rem; }
+@media (max-width: 420px) { #browse { display: none; } }  /* the name needs the room, and the whole row opens the picker */
+/* Still there for the keyboard and the browser's "choose a file" message. */
+#file { position: absolute; inset: 0; height: 100%; opacity: 0; pointer-events: none; }
 select, #key { min-height: 40px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 10px; background: transparent; }
 option, optgroup { background: var(--surface); }
 button, .button { min-height: 44px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 10px; background: transparent; cursor: pointer; }
@@ -64,7 +78,12 @@ progress { width: 100%; accent-color: var(--accent); }
     <p id="error" class="error" role="alert" hidden></p>
     <form id="form" data-view="form">
       <p id="old" class="error" hidden>This browser can't convert PDFs. Use Chrome or Edge 137, Firefox 153, Safari 27, or a later one.</p>
-      <label>PDF of piano sheet music <input id="file" type="file" accept=".pdf,application/pdf" required></label>
+      <label id="drop">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zv5h5M12 16.5V11l3 1.5"/><circle cx="10.5" cy="16.5" r="1.5"/></svg>
+        <span><span id="name">Choose or drop a PDF</span> <span class="soft">Piano sheet music</span></span>
+        <span id="browse">Browse</span>
+        <input id="file" type="file" accept=".pdf,application/pdf" required>
+      </label>
       <label>Convert with <select id="model"><option value="">homr only (free, no account)</option></select></label>
       <p id="homr" class="soft">Your PDF stays on this device. homr alone makes more mistakes than the models, and leaves out tempo marks and some dynamics.</p>
       <div id="bykey" hidden>

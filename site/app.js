@@ -56,6 +56,13 @@ function fail(text) {
   $('error').hidden = !text;
 }
 
+function named() {
+  const [file] = $('file').files;
+  $('name').textContent = file?.name ?? 'Choose or drop a PDF';
+  $('browse').textContent = file ? 'Change' : 'Browse';
+  fail('');
+}
+
 function show(view) {
   for (const el of document.querySelectorAll('[data-view]')) el.hidden = el.dataset.view !== view;
   $('play').hidden = view !== 'result' || !framed;
@@ -144,6 +151,27 @@ async function convert() {
 }
 
 $('model').onchange = pick;
+$('file').onchange = named;
+// A PDF can be dropped anywhere on the page. Without this, the browser would leave the page to open it.
+addEventListener('dragover', event => {
+  if (!event.dataTransfer.types.includes('Files')) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = $('form').hidden ? 'none' : 'copy';
+  $('drop').classList.add('over');
+});
+addEventListener('dragleave', event => { if (!event.relatedTarget) $('drop').classList.remove('over'); });
+addEventListener('drop', event => {
+  if (!event.dataTransfer.types.includes('Files')) return;
+  event.preventDefault();
+  $('drop').classList.remove('over');
+  if ($('form').hidden) return;
+  const pdf = [...event.dataTransfer.files].find(file => /\.pdf$/i.test(file.name));
+  if (!pdf) return fail("That isn't a PDF.");
+  const only = new DataTransfer();
+  only.items.add(pdf);
+  $('file').files = only.files;
+  named();
+});
 $('form').onsubmit = event => { event.preventDefault(); convert(); };
 $('cancel').onclick = () => stop();
 $('signout').onclick = () => signOut().then(() => '', error => error.message).then(error => { fail(error); pick(); });
@@ -186,3 +214,4 @@ addEventListener('message', ({ data, source, origin }) => {
 $('old').hidden = 'Suspending' in WebAssembly;
 $('convert').disabled = !$('old').hidden;
 pick();
+named();  // the browser may keep the file on a reload

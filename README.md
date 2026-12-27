@@ -146,7 +146,7 @@ To host it, upload those files and `web/` with the same layout to any static hos
 
 ## Simple page and hosted site
 
-`site/` is a simpler page on the same converter: choose a PDF and a model, watch the steps, get the score. It has none of the comparison tools. It is the one to host. Locally, `python3 web/serve.py` serves it too, at http://127.0.0.1:8765/site/, without `web/get-models.sh`.
+`site/` is a simpler page on the same converter: choose or drop a PDF, pick a model, watch the steps, get the score. It has none of the comparison tools. It is the one to host. Locally, `python3 web/serve.py` serves it too, at http://127.0.0.1:8765/site/, without `web/get-models.sh`.
 
 | Convert with | Models, all at extra high effort | Needs |
 |---|---|---|

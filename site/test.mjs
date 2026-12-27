@@ -101,6 +101,18 @@ async function open() {
 
 async function alone() {
   const page = await open();
+  const drop = async name => page.dispatchEvent('body', 'drop', { dataTransfer: await page.evaluateHandle(name => {
+    const data = new DataTransfer();
+    data.items.add(new File(['%PDF-1.4'], name));
+    return data;
+  }, name) });
+  assert.equal(await page.textContent('#name'), 'My waltz.pdf');
+  await drop('notes.txt');
+  assert.equal(await page.textContent('#error'), "That isn't a PDF.");
+  assert.equal(await page.textContent('#name'), 'My waltz.pdf');
+  await drop('Dropped.PDF');
+  assert.ok(await page.isHidden('#error'));
+  assert.equal(await page.textContent('#name'), 'Dropped.PDF');
   await page.click('#convert');
   await page.locator('#download').waitFor({ timeout: 5000 });
   assert.ok(await page.isHidden('#play'));  // there is no app to play it
@@ -108,7 +120,7 @@ async function alone() {
   assert.match(await page.textContent('#error'), /You haven't kept this score/);
   const download = page.waitForEvent('download');
   await page.click('#download');
-  assert.equal((await download).suggestedFilename(), 'My waltz.musicxml');
+  assert.equal((await download).suggestedFilename(), 'Dropped.musicxml');
   await page.click('#again');  // kept, so nothing to ask
   assert.ok(await page.isVisible('#convert') && await page.isHidden('#error'));
 
