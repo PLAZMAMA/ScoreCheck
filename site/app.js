@@ -1,0 +1,188 @@
+// The simple page: choose a PDF and a model, watch the progress, get the score. converter.js does the work.
+//
+// Another app can show it in a frame (_headers says which). They talk by messages:
+//   in:  { kind: 'hello', theme: 'light' | 'dark' }, whenever the app shows the frame
+//   out: { kind: 'ready' }, the answer to hello; { kind: 'height', height }, what the page would fill (the app sets the limit);
+//        { kind: 'busy', busy }, while leaving would lose a conversion or its score; { kind: 'score', name, xml: Uint8Array }, to play; { kind: 'close' }, on Escape
+import { account, askOnPlan, onSignIn, signInUrl, signOut } from './chatgpt.js';
+import { ask, KEY_PAGES, MODELS } from './models.js';
+import { stepOf } from './steps.js';
+
+const $ = id => document.getElementById(id);
+const local = ['127.0.0.1', 'localhost'].includes(location.hostname);  // a ChatGPT plan is only for the user's own computer
+let tell = () => {};  // sends the app around this frame a message
+let framed = false;
+let stop = null;  // ends the conversion under way
+let result = null;  // { name, xml, draft }
+let unsaved = false;  // the result was neither played nor downloaded
+let provider;  // whose key is in the key field
+
+const group = (label, pay, models) => {
+  const el = document.createElement('optgroup');
+  el.label = label;
+  el.append(...models.map(m => new Option(`${m.name} (extra high)`, `${pay}:${m.id}`)));
+  $('model').append(el);
+};
+const of = name => MODELS.filter(m => m.provider === name);
+if (local) group('ChatGPT plan', 'plan', of('OpenAI'));
+for (const name in KEY_PAGES) group(`${name} API key`, 'key', of(name));
+
+function chosen() {
+  const [pay, id] = $('model').value.split(':');
+  return [pay, MODELS.find(m => m.id === id)];
+}
+
+// What the chosen way of converting needs, and where the PDF goes.
+function pick() {
+  const [pay, model] = chosen();
+  const byPlan = pay === 'plan';
+  const loopback = location.hostname === '127.0.0.1';
+  if (model?.provider !== provider) $('key').value = '';
+  provider = model?.provider;
+  $('homr').hidden = pay !== '';
+  $('bykey').hidden = $('key').disabled = pay !== 'key';
+  $('elsewhere').hidden = !byPlan || loopback;
+  $('signedout').hidden = !byPlan || !loopback || !!account;
+  $('signedin').hidden = !byPlan || !account;
+  for (const el of document.querySelectorAll('.provider')) el.textContent = provider;
+  if (pay === 'key') $('getkey').href = KEY_PAGES[provider];
+  $('loopback').href = location.href.replace('localhost', '127.0.0.1');
+  $('email').textContent = account?.email;
+  if (!$('signedout').hidden) signInUrl().then(url => { $('signin').href = url; });
+}
+
+function fail(text) {
+  $('error').textContent = text;
+  $('error').hidden = !text;
+}
+
+function show(view) {
+  for (const el of document.querySelectorAll('[data-view]')) el.hidden = el.dataset.view !== view;
+  $('play').hidden = view !== 'result' || !framed;
+  $('main').focus();  // the button that had it is gone
+  busy();
+}
+const busy = () => tell({ kind: 'busy', busy: !!stop || unsaved });
+const fit = () => tell({ kind: 'height', height: result && !stop ? 10000 : $('body').scrollHeight + document.querySelector('footer').offsetHeight });
+
+function clear() {
+  for (const page of $('pages').children) URL.revokeObjectURL(page.src);
+  $('pages').replaceChildren();
+  result = null;
+  unsaved = false;
+  fail('');
+}
+
+async function convert() {
+  const [pay, model] = chosen();
+  const [file] = $('file').files;
+  const key = $('key').value.trim();
+  if (pay === 'plan' && !account) return fail('Sign in to ChatGPT first.');
+  if (pay === 'plan' && !account.models.includes(model.id)) return fail(`Your ChatGPT plan doesn't offer ${model.name}.`);
+  clear();
+
+  const worker = new Worker(new URL('converter.js', import.meta.url), { type: 'module' });
+  const cancelled = new AbortController();
+  const started = Date.now();
+  let section = '';  // a long score is corrected in sections
+  let at = stepOf('', '', model?.name);
+  const tick = () => {
+    $('bar').max = at.of;
+    $('bar').value = at.at;
+    const text = `Step ${at.at + 1} of ${at.of}: ${at.text}${section}…`;
+    if ($('step').textContent !== text) $('step').textContent = text;
+    const s = Math.floor((Date.now() - started) / 1000);
+    $('clock').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  };
+  const timer = setInterval(tick, 1000);
+  const end = error => {
+    if (!stop) return;
+    clearInterval(timer);
+    cancelled.abort();
+    worker.terminate();
+    stop = null;
+    unsaved = !!result;
+    fail(error);
+    $('about').textContent = result?.draft ? "This is homr's own draft: the correction didn't finish." : document.querySelector('.note').textContent;
+    show(result ? 'result' : 'form');
+  };
+  stop = () => end('');
+
+  const on = {
+    times({ rows }) {
+      const now = rows.find(r => r.state === 'Running');
+      if (now) at = stepOf(now.phase, now.stage, model?.name);
+    },
+    status({ text }) {
+      section = /section (\d+ of \d+)/.exec(text)?.[1].replace(/^/, ', part ') ?? '';
+    },
+    ask(question, [port]) {
+      (pay === 'plan' ? askOnPlan(model, question, cancelled.signal) : ask(model, key, question, cancelled.signal))
+        .then(answer => port.postMessage({ answer }), error => port.postMessage({ error: error.message }));
+    },
+    result({ title, xml, pages }) {
+      clear();
+      result = { name: file.name.replace(/\.pdf$/i, '') + '.musicxml', xml, draft: !!model && title !== 'Corrected' };
+      $('pages').append(...pages.map((page, i) => Object.assign(new Image(), { src: URL.createObjectURL(new Blob([page], { type: 'image/png' })), alt: `Page ${i + 1}` })));
+    },
+    done: () => end(''),
+    error: ({ text }) => end(`The conversion stopped. ${text.replace(/^Error: /, '')}`),
+  };
+  worker.onerror = e => end(`The converter couldn't start. ${e.message ?? 'Check your connection and try again.'}`);
+  worker.onmessage = ({ data, ports }) => {
+    if (!stop) return;
+    on[data.kind]?.(data, ports);
+    tick();
+  };
+  tick();
+  show('busy');
+  try {
+    worker.postMessage({ pdf: new Uint8Array(await file.arrayBuffer()), correct: !!model });
+  } catch {
+    end("This PDF couldn't be read. Choose it again.");
+  }
+}
+
+$('model').onchange = pick;
+$('form').onsubmit = event => { event.preventDefault(); convert(); };
+$('cancel').onclick = () => stop();
+$('signout').onclick = () => signOut().then(() => '', error => error.message).then(error => { fail(error); pick(); });
+onSignIn(error => { if (!stop && !result) fail(error ?? ''); pick(); });
+$('again').onclick = () => {
+  const warning = "You haven't kept this score. To discard it, press Convert another again.";
+  if (unsaved && $('error').textContent !== warning) return fail(warning);  // a frame can't ask with confirm()
+  clear();
+  show('form');
+};
+$('download').onclick = () => {
+  const a = Object.assign(document.createElement('a'), { download: result.name, href: URL.createObjectURL(new Blob([result.xml], { type: 'application/vnd.recordare.musicxml+xml' })) });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  unsaved = false;
+  fail('');
+  busy();
+};
+$('play').onclick = () => {
+  unsaved = false;
+  busy();
+  tell({ kind: 'score', name: result.name, xml: result.xml });
+};
+const sizes = new ResizeObserver(fit);
+for (const el of document.querySelectorAll('#body > *')) sizes.observe(el);
+addEventListener('beforeunload', event => { if (stop || unsaved) event.preventDefault(); });
+addEventListener('keydown', event => { if (event.key === 'Escape') tell({ kind: 'close' }); });
+addEventListener('message', ({ data, source, origin }) => {
+  if (parent === self || source !== parent || data?.kind !== 'hello') return;
+  tell = message => parent.postMessage(message, origin);
+  framed = true;
+  document.documentElement.dataset.theme = data.theme;
+  $('play').hidden = !result || !!stop;
+  tell({ kind: 'ready' });
+  fit();
+  busy();
+});
+
+// Compiled WebAssembly waits for the page's promises, which is what lets Python call it.
+$('old').hidden = 'Suspending' in WebAssembly;
+$('convert').disabled = !$('old').hidden;
+pick();

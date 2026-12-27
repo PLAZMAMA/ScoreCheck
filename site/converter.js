@@ -1,10 +1,10 @@
-// Converts one PDF for another web app, which starts this file in a module worker of its own.
-// In:  { pdf: Uint8Array, models: address of a folder with homr's zipped models, correct: boolean }
+// Converts one PDF, in a worker of its own.
+// In:  { pdf: Uint8Array, correct: boolean }
 // Out: browser.py's messages (times, status, result), then done or error. With `correct`, a model corrects homr's
-//      draft, and the app asks it, so no key comes in here: { kind: 'ask', prompt, images: PNGs in base64 },
+//      draft, and the page asks it, so no key comes in here: { kind: 'ask', prompt, images: PNGs in base64 },
 //      with a port that takes { answer } or { error }.
 import { unzipSync } from 'https://cdn.jsdelivr.net/npm/fflate@0.8.4/esm/browser.js';
-import { started } from './worker.js';
+import { started } from '../web/worker.js';
 
 const CONVERT = `
 import base64, js, browser
@@ -34,12 +34,14 @@ self.ask = (prompt, images) => new Promise((resolve, reject) => {
   postMessage({ kind: 'ask', prompt, images }, [port2]);
 });
 
-const convert = async ({ pdf, models, correct }) => {
-  self.readModel = async name => {
-    const response = await fetch(models + name.replace(/\.onnx$/, '.zip'));
-    if (!response.ok) throw Error(`Could not download ${name} (HTTP ${response.status}).`);
-    return Object.values(unzipSync(new Uint8Array(await response.arrayBuffer())))[0];
-  };
+// server.js and web/serve.py pass these on from homr's release: GitHub does not let a page fetch them.
+self.readModel = async name => {
+  const response = await fetch(new URL('../models/' + name.replace(/\.onnx$/, '.zip'), import.meta.url));
+  if (!response.ok) throw Error(`Could not download ${name} (HTTP ${response.status}).`);
+  return Object.values(unzipSync(new Uint8Array(await response.arrayBuffer())))[0];
+};
+
+const convert = async ({ pdf, correct }) => {
   const { py } = await started;
   await (await py.runPythonAsync(CONVERT)).callPromising(pdf, correct);
 };

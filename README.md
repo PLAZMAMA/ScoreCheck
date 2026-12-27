@@ -140,11 +140,27 @@ What differs from the desktop app:
 
 The page loads pipeline.py, generation.py, verification.py, score_events.py, scan_guide.py, notation.py, sections.py, providers.py, stages.py and schema/ from this folder, so changes there apply to both apps. web/browser.py replaces the two things a browser lacks: external programs and urllib. web/onnxruntime.py lets homr use onnxruntime-web.
 
-To host it, upload those files and `web/` with the same layout to any static host that accepts 53 MB files. homr is AGPL-3.0 and the MuseScore build is GPL, so check their terms before you make it public.
-
-`web/embed.js` is the same converter for another web app, without this page: that app starts it in a module worker, passes a PDF and gets the score back. Its first lines list the messages. If a model corrects the draft, the app asks it, so keys never reach the worker.
+To host it, upload those files and `web/` with the same layout to any static host that accepts 53 MB files. homr is AGPL-3.0 and the MuseScore build is GPL, so check their terms before you make it public. The simple page below is ready to host.
 
 `web/test.mjs` runs the page in Chrome with simulated providers and ChatGPT sign-in. Its first lines show how.
+
+## Simple page and hosted site
+
+`site/` is a simpler page on the same converter: choose a PDF and a model, watch the steps, get the score. It has none of the comparison tools. It is the one to host. Locally, `python3 web/serve.py` serves it too, at http://127.0.0.1:8765/site/, without `web/get-models.sh`.
+
+| Convert with | Models, all at extra high effort | Needs |
+|---|---|---|
+| homr only | none | Nothing. The PDF stays on the device. |
+| API key | GPT-6.3 Astra, GPT-6.2 Sol, Claude Opus 5.6, Claude Sonnet 5.6, Gemini 4 Hydrogen, Gemini 4 Neon | A key from the provider, which gets the PDF's pages and charges for them. The key stays in the tab's memory. |
+| ChatGPT plan | GPT-6.3 Astra, GPT-6.2 Sol | The page at 127.0.0.1. OpenAI returns a sign-in nowhere else, so the hosted site does not offer it. |
+
+It needs the same browsers as the web app. The first conversion downloads about 130 MB of homr's models, and the browser keeps them.
+
+`npx wrangler deploy` puts it on Cloudflare as a Worker named scorecheck (`wrangler.jsonc`). `.assetsignore` picks the files that go up, and `site/server.js` passes on homr's models, which are too large for static files there.
+
+Another app can show the page in a frame and play its scores, as Smart Score does. `_headers` lists the apps that may, and the first lines of `site/app.js` list the messages.
+
+`node --test site/test_models.mjs` and `node site/test.mjs` check it. The second runs a real conversion in Chrome; its first lines show how.
 
 ## Results
 

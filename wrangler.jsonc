@@ -1,0 +1,7 @@
+// The hosted site: site/, with the converter's files at the same places as here. `npx wrangler deploy` uploads it.
+{
+  "name": "scorecheck",
+  "compatibility_date": "2026-11-01",
+  "main": "site/server.js",
+  "assets": { "directory": "." }
+}

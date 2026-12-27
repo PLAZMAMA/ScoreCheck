@@ -1,0 +1,3 @@
+# The hosted site (wrangler.jsonc). Only Smart Score, and copies of it on a developer's computer, may show ScoreCheck in a frame.
+/*
+  Content-Security-Policy: frame-ancestors https://sight-reader.plaz-labs.workers.dev http://localhost:* http://127.0.0.1:*

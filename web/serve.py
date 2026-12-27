@@ -1,5 +1,6 @@
 """Serve the web app on this computer and open it: python3 web/serve.py"""
 
+import re
 import webbrowser
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -16,16 +17,21 @@ OPENAI = (
     "api.openai.com/v1/models",
     "api.openai.com/v1/responses",
 )
+MODELS = "https://github.com/liebharc/homr/releases/download/onnx_checkpoints/"
 
 
 class Handler(SimpleHTTPRequestHandler):
+    cache = "no-cache"  # or browsers keep showing an old version
+
     def end_headers(self):
-        self.send_header("Cache-Control", "no-cache")  # or browsers keep showing an old version
+        self.send_header("Cache-Control", self.cache)
         super().end_headers()
 
     def do_GET(self):
         if self.path.startswith(RELAY):
             self.relay()
+        elif model := re.fullmatch(r"/models/([\w-]+\.zip)", self.path):  # for site/, as site/server.js does
+            self.pass_on(Request(MODELS + model[1]), "public, max-age=31536000, immutable")
         else:
             super().do_GET()
 
@@ -40,16 +46,19 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_error(404)
             return
         headers = {k: self.headers[k] for k in ("Authorization", "Content-Type") if k in self.headers}
+        self.pass_on(Request("https://" + target, body, {"User-Agent": "ScoreCheck", **headers}))
+
+    def pass_on(self, request, cache="no-cache"):
         try:
-            reply = urlopen(
-                Request("https://" + target, body, {"User-Agent": "ScoreCheck", **headers}), timeout=600
-            )
+            reply = urlopen(request, timeout=600)
         except HTTPError as exc:
             reply = exc
         except OSError as exc:
-            self.send_error(502, "Could not reach OpenAI", str(exc))
+            self.send_error(502, f"Could not reach {request.host}", str(exc))
             return
         with reply:
+            if reply.status == 200:
+                self.cache = cache
             self.send_response(reply.status)
             self.send_header("Content-Type", reply.headers.get("Content-Type", ""))
             self.end_headers()

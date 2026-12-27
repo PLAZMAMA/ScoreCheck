@@ -23,7 +23,7 @@ self.musescore = async (source, data, target) => {
 // The segmentation model is fp16 and runs far faster on a GPU that supports that.
 const gpu = navigator.gpu?.requestAdapter().then(a => a?.features.has('shader-f16'), () => false);
 
-self.readModel = async name => {  // embed.js gets them elsewhere
+self.readModel = async name => {  // site/converter.js gets them elsewhere
   const response = await fetch(new URL('models/' + name, import.meta.url));
   if (!response.ok) throw Error(`Missing homr model ${name}. Run web/get-models.sh.`);
   return response.arrayBuffer();

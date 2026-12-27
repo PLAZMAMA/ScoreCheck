@@ -1,0 +1,20 @@
+# The hosted site gets only the files site/index.html loads.
+/*
+!/generation.py
+!/score_events.py
+!/verification.py
+!/scan_guide.py
+!/pipeline.py
+!/notation.py
+!/sections.py
+!/providers.py
+!/stages.py
+!/schema
+!/web
+/web/*
+!/web/worker.js
+!/web/browser.py
+!/web/onnxruntime.py
+!/site
+/site/server.js
+/site/test*

@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ScoreCheck</title>
+<meta name="description" content="Turn a PDF of piano sheet music into MusicXML, free, in your browser.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><ellipse cx='6' cy='12' rx='4' ry='3' fill='%232d65a8'/><path d='M9 12V1l5 3' stroke='%232d65a8' stroke-width='2' fill='none'/></svg>">
+<style>
+/* Smart Score's colours, so the page fits in its dialog. */
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#e9e4d8, #0d0d0d); --surface: light-dark(#f3efe6, #1a1a19); --surface-2: light-dark(#e1dbcd, #242422);
+  --ink: light-dark(#221f1a, #fff); --soft: light-dark(#534e45, #c3c2b7);
+  --line: light-dark(rgb(70 55 30 / .17), rgb(255 255 255 / .12));
+  --accent: light-dark(#2d65a8, #3987e5); --bad: light-dark(#d03b3b, #ef6b6b);
+}
+:root[data-theme=light] { color-scheme: light; }
+:root[data-theme=dark] { color-scheme: dark; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; min-height: 100dvh; padding: 24px 12px; background: var(--page); color: var(--ink); font: 16px/1.45 system-ui, sans-serif; }
+main { max-width: 760px; margin: auto; background: var(--surface); border-radius: 16px; }
+h1 { margin: 0; padding: 20px 20px 0; font-size: 1.5rem; }
+#body { padding: 20px; }
+footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 14px 20px; border-top: 1px solid var(--line); }
+p { margin: 10px 0; }
+.soft { color: var(--soft); font-size: .875rem; }
+.error { color: var(--bad); }
+.note { padding: 8px 10px; border-radius: 8px; background: var(--surface-2); font-size: .875rem; }
+label { display: grid; gap: 6px; margin: 12px 0; font-weight: 600; }
+input, select, button { font: inherit; color: inherit; }
+label :is(input, select) { width: 100%; font-weight: 400; }
+select, #key { min-height: 40px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 10px; background: transparent; }
+option, optgroup { background: var(--surface); }
+button, .button { min-height: 44px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 10px; background: transparent; cursor: pointer; }
+button:hover:enabled { background: var(--surface-2); }
+button.primary:hover:enabled { background: color-mix(in srgb, var(--accent), #000 12%); }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { border-color: var(--accent); background: var(--accent); color: #fff; font-weight: 600; }
+button.link { min-height: 0; padding: 0; border: 0; background: none; color: var(--accent); text-decoration: underline; }
+#signin { display: grid; place-items: center; background: #000; color: #fff; font-weight: 600; text-decoration: none; }
+a { color: var(--accent); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+main:focus-visible { outline: 0; }
+progress { width: 100%; accent-color: var(--accent); }
+#pages { display: grid; gap: 8px; max-height: 65dvh; overflow-y: auto; padding: 8px; background: var(--surface-2); }
+#pages img { width: 100%; background: #fff; }
+/* In another app's dialog, which has its own title and background. */
+.framed body { padding: 0; background: none; }
+.framed main { display: flex; flex-direction: column; max-height: 100dvh; max-width: none; background: none; }
+.framed h1 { display: none; }
+.framed #body { min-height: 0; padding-top: 4px; overflow-y: auto; }
+.framed #body:has(#pages:not([hidden] *)) { display: flex; flex-direction: column; }
+.framed #result { display: flex; flex-direction: column; min-height: 0; }
+.framed #pages { max-height: none; }
+</style>
+<script>if (parent !== self) document.documentElement.className = 'framed';</script>
+</head>
+<body>
+<main id="main" tabindex="-1">
+  <h1>ScoreCheck</h1>
+  <div id="body">
+    <p id="error" class="error" role="alert" hidden></p>
+    <form id="form" data-view="form">
+      <p id="old" class="error" hidden>This browser can't convert PDFs. Use Chrome or Edge 137, Firefox 153, Safari 27, or a later one.</p>
+      <label>PDF of piano sheet music <input id="file" type="file" accept=".pdf,application/pdf" required></label>
+      <label>Convert with <select id="model"><option value="">homr only (free, no account)</option></select></label>
+      <p id="homr" class="soft">Your PDF stays on this device. homr alone makes more mistakes than the models, and leaves out tempo marks and some dynamics.</p>
+      <div id="bykey" hidden>
+        <label><span><span class="provider"></span> API key</span>
+          <input id="key" type="password" required pattern="\s*[!-~]+\s*" title="An API key, with no spaces" autocomplete="off" spellcheck="false"></label>
+        <p class="soft"><a id="getkey" target="_blank" rel="noopener noreferrer">Get a key</a>. Your PDF's pages are sent to <span class="provider"></span>,
+          which charges the key's account. The key is forgotten when you leave this page.</p>
+      </div>
+      <p id="elsewhere" class="soft" hidden>ChatGPT only signs in at <a id="loopback" target="_top">the 127.0.0.1 address</a>: open this page there.</p>
+      <div id="signedout" hidden>
+        <a id="signin" class="button" target="_blank" rel="opener" data-oai-siwc-button>Continue with ChatGPT</a>
+        <p class="soft">Your PDF's pages are sent to OpenAI, on your own ChatGPT plan.</p>
+      </div>
+      <p id="signedin" class="soft" hidden>Using the ChatGPT plan of <span id="email"></span>. Your PDF's pages are sent to OpenAI.
+        <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">Manage usage</a>
+        <button id="signout" class="link" type="button">Sign out</button></p>
+      <p class="note">No conversion is perfect, so check the result against your PDF. Claude Opus 5.6 and GPT-6.3 Astra, at extra high effort, work best.</p>
+      <!-- The first sentence is the wording homr's licence asks for, and the second its models'. -->
+      <p id="credits" class="soft">Uses homr (<a href="https://github.com/liebharc/homr" target="_blank" rel="noopener noreferrer">https://github.com/liebharc/homr</a>), licensed under AGPL-3.0.
+        homr model weights by the homr contributors, licensed under CC BY-SA 4.0.
+        Scores engraved by <a href="https://github.com/LibreScore/webmscore" target="_blank" rel="noopener noreferrer">MuseScore (webmscore)</a>, licensed under GPL-3.0.
+        ScoreCheck is open source too: <a href="https://github.com/PLAZMAMA/ScoreCheck" target="_blank" rel="noopener noreferrer">get its code</a>.</p>
+    </form>
+    <section data-view="busy" hidden>
+      <progress id="bar" aria-label="Conversion"></progress>
+      <p><span id="step" role="status"></span> <span id="clock" class="soft"></span></p>
+      <p class="soft">The first conversion also downloads the converter. A model at extra high effort can take many minutes: keep this page open.</p>
+    </section>
+    <section id="result" data-view="result" hidden>
+      <p id="about" class="soft"></p>
+      <div id="pages" tabindex="0" role="region" aria-label="Converted score"></div>
+    </section>
+  </div>
+  <footer>
+    <button id="convert" class="primary" form="form" data-view="form">Convert</button>
+    <button id="cancel" type="button" data-view="busy" hidden>Cancel</button>
+    <button id="again" type="button" data-view="result" hidden>Convert another</button>
+    <button id="download" type="button" data-view="result" hidden>Download</button>
+    <button id="play" class="primary" type="button" hidden>Play piece</button>
+  </footer>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

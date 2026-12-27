@@ -54,6 +54,14 @@ class Relay(unittest.TestCase):
         self.assertEqual(self.ask("/openai/", openai(401, b"no key"))[:2], (401, b"no key"))
         self.assertEqual(self.ask("/openai/", URLError("offline"))[0], 502)
 
+    def test_homr_models(self):
+        zipped = HTTPError("", 200, "", {"Content-Type": "application/zip"}, io.BytesIO(b"PK"))
+        status, body, sent = self.ask("/models/segnet_1-fp16.zip", zipped)
+        self.assertEqual((status, body), (200, b"PK"))
+        self.assertEqual(sent.full_url, serve.MODELS + "segnet_1-fp16.zip")
+        for path in ("/models/x.onnx", "/models/../x.zip", "/models/a/b.zip", "/models/x.zip?y"):
+            self.assertEqual(self.ask(path, None)[::2], (404, None))
+
     def test_nothing_else_is_relayed(self):
         for path in ("/openai/example.com/", "/openai/api.openai.com/v1/files", "/openai/api.openai.com/v1/models?x"):
             self.assertEqual(self.ask(path, None)[::2], (404, None))
