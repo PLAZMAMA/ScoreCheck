@@ -142,6 +142,8 @@ The page loads pipeline.py, generation.py, verification.py, score_events.py, sca
 
 To host it, upload those files and `web/` with the same layout to any static host that accepts 53 MB files. homr is AGPL-3.0 and the MuseScore build is GPL, so check their terms before you make it public.
 
+`web/embed.js` is the same converter for another web app, without this page: that app starts it in a module worker, passes a PDF and gets the score back. Its first lines list the messages. If a model corrects the draft, the app asks it, so keys never reach the worker.
+
 `web/test.mjs` runs the page in Chrome with simulated providers and ChatGPT sign-in. Its first lines show how.
 
 ## Results

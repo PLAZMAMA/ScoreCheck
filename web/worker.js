@@ -11,7 +11,7 @@ const LOCAL = ['browser.py', 'onnxruntime.py'];
 
 self.musescore = async (source, data, target) => {
   // Its constructor reads document.baseURI, which a worker lacks. Other libraries must not see a document.
-  self.document = { baseURI: location.href };
+  self.document = { baseURI: import.meta.url };
   const loading = WebMscore.load(source, data);
   delete self.document;
   const score = await loading;
@@ -23,14 +23,15 @@ self.musescore = async (source, data, target) => {
 // The segmentation model is fp16 and runs far faster on a GPU that supports that.
 const gpu = navigator.gpu?.requestAdapter().then(a => a?.features.has('shader-f16'), () => false);
 
-self.loadModel = async name => {
+self.readModel = async name => {  // embed.js gets them elsewhere
   const response = await fetch(new URL('models/' + name, import.meta.url));
   if (!response.ok) throw Error(`Missing homr model ${name}. Run web/get-models.sh.`);
-  return ort.InferenceSession.create(await response.arrayBuffer(), {
-    executionProviders: name.startsWith('segnet') && await gpu ? ['webgpu', 'wasm'] : ['wasm'],
-    logSeverityLevel: 3,
-  });
+  return response.arrayBuffer();
 };
+self.loadModel = async name => ort.InferenceSession.create(await self.readModel(name), {
+  executionProviders: name.startsWith('segnet') && await gpu ? ['webgpu', 'wasm'] : ['wasm'],
+  logSeverityLevel: 3,
+});
 const ARRAYS = { float32: Float32Array, float16: Uint16Array, int64: BigInt64Array };
 self.tensor = (type, bytes, dims) => new ort.Tensor(type, new ARRAYS[type](bytes.buffer), dims);
 self.tensorBytes = ({ data }) => new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
@@ -56,7 +57,7 @@ self.request = async (url, options, seconds) => {
   } finally { clearTimeout(timer); }
 };
 
-const started = (async () => {
+export const started = (async () => {
   const py = await loadPyodide();
   const files = [...SHARED.map(f => ['../' + f, f]), ...LOCAL.map(f => [f, f])];
   py.FS.mkdirTree('/app/schema');
@@ -75,7 +76,7 @@ sys.path.insert(0, "/app")
 await micropip.install(
     ["pdfplumber==0.11.11", "pdfminer.six==20260107", "pypdfium2==5.16.0"], deps=False)
 `);
-  return py.pyimport('browser').handle;
+  return { py, handle: py.pyimport('browser').handle };
 })();
 started.catch(error => postMessage({ kind: 'fatal', text: String(error.message || error) }));
 
@@ -89,5 +90,5 @@ self.findRelay = async () => {
 // One at a time: a ChatGPT sign-in can finish while a conversion is running.
 let last = started;
 self.onmessage = ({ data }) => {
-  last = last.catch(() => {}).then(async () => (await started).callPromising(data));
+  last = last.catch(() => {}).then(async () => (await started).handle.callPromising(data));
 };
