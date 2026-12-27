@@ -24,7 +24,7 @@ const frame = document.querySelector('iframe'), got = [];
 onmessage = e => { if (e.source === frame.contentWindow && e.origin === '${new URL(SITE).origin}') got.push(e.data); };
 frame.onload = () => frame.contentWindow.postMessage({ kind: 'hello', theme: 'dark' }, '${new URL(SITE).origin}');
 </script>`)).listen(8797);
-const browser = await chromium.launch({ channel: 'chrome' });
+const browser = await chromium.launch({ channel: 'chrome', args: ['--host-resolver-rules=MAP hosted.test 127.0.0.1'] });
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
 const stream = (...events) => ({ headers: cors, contentType: 'text/event-stream', body: events.map(e => `data: ${JSON.stringify(e)}\n\n`).join('') });
 const waitText = async (scope, selector, pattern) => {
@@ -131,6 +131,14 @@ async function alone() {
   assert.ok(await page.isVisible('#convert'));
 }
 
+// Away from the user's own computer, a ChatGPT plan can't be chosen, so the page says where it can.
+async function hosted() {
+  const page = await (await browser.newContext()).newPage();
+  await page.goto(SITE.replace('127.0.0.1', 'hosted.test'));
+  assert.ok(await page.isVisible('#athome'));
+  assert.equal(await page.locator('#model option[value^=plan]').count(), 0);
+}
+
 async function byKey() {
   const page = await open();
   let hang = false;
@@ -181,6 +189,7 @@ async function onPlan() {
     return route.fulfill(spent ? { status: 429, json: { error: { message: 'Limit reached.' } } }
       : stream({ type: 'response.output_text.delta', delta: 'fixed' }, { type: 'response.completed' }));
   });
+  assert.ok(await page.isHidden('#athome'));
   await page.selectOption('#model', 'plan:gpt-6.3-astra');
   await page.click('#convert');
   assert.equal(await page.textContent('#error'), 'Sign in to ChatGPT first.');
@@ -206,7 +215,7 @@ async function onPlan() {
 
 try {
   await sleep(1000);
-  await Promise.all([framed(), alone(), byKey(), onPlan()]);
+  await Promise.all([framed(), alone(), hosted(), byKey(), onPlan()]);
   console.log('Site checks passed.');
 } finally {
   await browser.close();

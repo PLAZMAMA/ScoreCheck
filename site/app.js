@@ -25,6 +25,7 @@ const group = (label, pay, models) => {
 };
 const of = name => MODELS.filter(m => m.provider === name);
 if (local) group('ChatGPT plan', 'plan', of('OpenAI'));
+$('athome').hidden = local;
 for (const name in KEY_PAGES) group(`${name} API key`, 'key', of(name));
 
 function chosen() {

@@ -152,7 +152,7 @@ To host it, upload those files and `web/` with the same layout to any static hos
 |---|---|---|
 | homr only | none | Nothing. The PDF stays on the device. |
 | API key | GPT-6.3 Astra, GPT-6.2 Sol, Claude Opus 5.6, Claude Sonnet 5.6, Gemini 4 Hydrogen, Gemini 4 Neon | A key from the provider, which gets the PDF's pages and charges for them. The key stays in the tab's memory. |
-| ChatGPT plan | GPT-6.3 Astra, GPT-6.2 Sol | The page at 127.0.0.1. OpenAI returns a sign-in nowhere else, so the hosted site does not offer it. |
+| ChatGPT plan | GPT-6.3 Astra, GPT-6.2 Sol | The page at 127.0.0.1. OpenAI returns a sign-in nowhere else, so the hosted site links to the steps for running ScoreCheck on your computer instead. |
 
 It needs the same browsers as the web app. The first conversion downloads about 130 MB of homr's models, and the browser keeps them.
 
