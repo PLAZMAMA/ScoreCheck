@@ -162,6 +162,14 @@ async function byKey() {
   await page.selectOption('#model', 'key:gpt-6.3-astra');
   await page.click('#convert');
   assert.ok(await page.isVisible('#convert'));  // a key is needed first
+  for (const [id, says] of [['gpt-6.3-astra', /Create new secret key/], ['claude-opus-5-6', /Create Key/], ['gemini-4-neon', /no free tier/], ['gemini-4-hydrogen', /nothing to pay/]]) {
+    await page.selectOption('#model', `key:${id}`);
+    await page.click('#getkey');
+    assert.match(await page.innerText('#keyhelp'), says);
+    await page.keyboard.press('Escape');
+    assert.ok(await page.isHidden('#keyhelp'));
+  }
+  await page.selectOption('#model', 'key:gpt-6.3-astra');
   await page.fill('#key', 'sk-test');
   await page.selectOption('#model', 'key:gpt-6.2-sol');
   assert.equal(await page.inputValue('#key'), 'sk-test');

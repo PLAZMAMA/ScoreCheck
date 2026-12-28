@@ -55,9 +55,22 @@ button.primary:hover:enabled { background: color-mix(in srgb, var(--accent), #00
 button:disabled { opacity: .5; cursor: default; }
 button.primary { border-color: var(--accent); background: var(--accent); color: #fff; font-weight: 600; }
 button.link { min-height: 0; padding: 0; border: 0; background: none; color: var(--accent); text-decoration: underline; }
+a.button.primary { background: var(--accent); color: #fff; }
+a.button.primary:hover { background: color-mix(in srgb, var(--accent), #000 12%); }
 a.button { display: grid; place-items: center; color: inherit; font-weight: 600; text-decoration: none; }
 a.button:hover { background: var(--surface-2); }
 #signin, #signin:hover { background: #000; color: #fff; }
+#keyhelp { width: min(480px, calc(100% - 24px)); padding: 20px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: inherit; }
+#keyhelp::backdrop { background: rgb(0 0 0 / .5); }
+#keyhelp h2 { margin: 0; font-size: 1.2rem; }
+#keyhelp ol { padding-left: 1.4em; }
+#keyhelp li { margin: 14px 0; }
+#keypage { display: block; align-content: center; }
+#keyhelp form { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+/* A sketch of what to look for: a small window with the button or field in it. */
+.picture { display: block; width: fit-content; min-width: 190px; margin-top: 6px; padding: 0 10px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); text-align: right; font-size: .75rem; }
+.picture::before { content: "●●●"; display: block; margin-bottom: 4px; text-align: left; font-size: .5rem; letter-spacing: 2px; color: var(--soft); }
+.picture span { display: inline-block; padding: 3px 10px; border-radius: 6px; background: var(--accent); color: #fff; font-weight: 600; }
 #steps { margin-top: 10px; }
 #steps ol { margin: 0; padding-left: 1.4em; }
 #steps li { margin: 8px 0; }
@@ -99,7 +112,7 @@ progress { width: 100%; accent-color: var(--accent); }
       <div id="bykey" hidden>
         <label><span><span class="provider"></span> API key</span>
           <input id="key" type="password" required pattern="\s*[!-~]+\s*" title="An API key, with no spaces" autocomplete="off" spellcheck="false"></label>
-        <p class="soft"><a id="getkey" target="_blank" rel="noopener noreferrer">Get a key</a>. Your PDF's pages are sent to <span class="provider"></span>,
+        <p class="soft"><button id="getkey" class="link" type="button" aria-haspopup="dialog">Get a key</button>. Your PDF's pages are sent to <span class="provider"></span>,
           which charges the key's account. The key is forgotten when you leave this page.</p>
       </div>
       <div id="athome" hidden>
@@ -154,6 +167,14 @@ progress { width: 100%; accent-color: var(--accent); }
     <button id="play" class="primary" type="button" hidden>Play piece</button>
   </footer>
 </main>
+<dialog id="keyhelp" aria-labelledby="keytitle">
+  <h2 id="keytitle">Get your <span class="provider"></span> API key</h2>
+  <ol id="keysteps"></ol>
+  <form method="dialog">
+    <button autofocus>Close</button>
+    <a id="keypage" class="button primary" target="_blank" rel="noopener noreferrer">Open the <span class="provider"></span> key page</a>
+  </form>
+</dialog>
 <script type="module" src="app.js"></script>
 </body>
 </html>

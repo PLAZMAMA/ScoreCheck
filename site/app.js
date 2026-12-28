@@ -9,6 +9,33 @@ import { ask, KEY_PAGES, MODELS } from './models.js';
 import { stepOf } from './steps.js';
 
 const $ = id => document.getElementById(id);
+// How to get a key from each provider: [what to do, what to look for, a page to do it on].
+const PASTE = ['Come back here and paste it into the API key field.', '••••••••••••'];
+const KEY_STEPS = {
+  OpenAI: () => [
+    ['Sign in to the OpenAI Platform, or make an account. It is separate from a ChatGPT plan, which does not include API use.', 'Log in', KEY_PAGES.OpenAI],
+    ['On the billing page, add payment details and buy credits ($5 or more).', 'Add payment details', 'https://platform.openai.com/account/billing'],
+    ['On the API keys page, create a new secret key.', 'Create new secret key', KEY_PAGES.OpenAI],
+    ['Copy the key now: it is shown only once.', 'Copy'],
+    PASTE,
+  ],
+  Anthropic: () => [
+    ['Sign in to the Claude Console, or make an account. It is billed separately from a Claude plan.', 'Sign in', KEY_PAGES.Anthropic],
+    ['On the Billing page, buy credits.', 'Buy credits', 'https://platform.claude.com/spending/billing'],
+    ['On the API keys page, create a key.', 'Create Key', KEY_PAGES.Anthropic],
+    ['Copy the key now: it is shown only once.', 'Copy'],
+    PASTE,
+  ],
+  Google: model => [
+    ['Sign in to Google AI Studio with your Google account, and accept the terms if asked.', 'Sign in', KEY_PAGES.Google],
+    model.id === 'gemini-4-neon'
+      ? [`${model.name} has no free tier: set up billing for your project and buy credits (usually $5 or more).`, 'Set up billing', 'https://aistudio.google.com/billing']
+      : [`${model.name} works on the free tier, so there is nothing to pay. On that tier Google may use what you send to improve its products.`, 'Free tier'],
+    ['On the API keys page, create a key and choose a project. New accounts may already have one.', 'Create API key', KEY_PAGES.Google],
+    ['Copy the key.', 'Copy'],
+    PASTE,
+  ],
+};
 const local = ['127.0.0.1', 'localhost'].includes(location.hostname);  // a ChatGPT plan is only for the user's own computer
 let tell = () => {};  // sends the app around this frame a message
 let framed = false;
@@ -48,7 +75,18 @@ function pick() {
   $('signedout').hidden = !byPlan || !loopback || !!account;
   $('signedin').hidden = !byPlan || !account;
   for (const el of document.querySelectorAll('.provider')) el.textContent = provider;
-  if (pay === 'key') $('getkey').href = KEY_PAGES[provider];
+  if (pay === 'key') {
+    $('keypage').href = KEY_PAGES[provider];
+    $('keysteps').replaceChildren(...KEY_STEPS[provider](model).map(([text, label, url]) => {
+      const li = document.createElement('li');
+      li.append(text, ' ');
+      if (url) li.append(Object.assign(document.createElement('a'), { href: url, target: '_blank', rel: 'noopener noreferrer', textContent: 'Open page' }));
+      const picture = Object.assign(document.createElement('span'), { className: 'picture', ariaHidden: 'true' });
+      picture.append(Object.assign(document.createElement('span'), { textContent: label }));
+      li.append(picture);
+      return li;
+    }));
+  }
   $('loopback').href = location.href.replace('localhost', '127.0.0.1');
   $('email').textContent = account?.email;
   if (!$('signedout').hidden) signInUrl().then(url => { $('signin').href = url; });
@@ -73,7 +111,7 @@ function show(view) {
   busy();
 }
 const busy = () => tell({ kind: 'busy', busy: !!stop || unsaved });
-const fit = () => tell({ kind: 'height', height: result && !stop ? 10000 : $('body').scrollHeight + document.querySelector('footer').offsetHeight });
+const fit = () => tell({ kind: 'height', height: $('keyhelp').open || result && !stop ? 10000 : $('body').scrollHeight + document.querySelector('footer').offsetHeight });
 
 function clear() {
   for (const page of $('pages').children) URL.revokeObjectURL(page.src);
@@ -154,6 +192,8 @@ async function convert() {
 }
 
 $('model').onchange = pick;
+$('getkey').onclick = () => { $('keyhelp').showModal(); fit(); };
+$('keyhelp').onclose = fit;
 // The theme button may have changed the address since pick().
 $('loopback').onclick = () => { $('loopback').href = location.href.replace('localhost', '127.0.0.1'); };
 $('runlocal').onclick = () => {  // the link downloads. A Mac blocks the launcher before it can say anything, so the page explains.
@@ -207,7 +247,7 @@ $('play').onclick = () => {
 const sizes = new ResizeObserver(fit);
 for (const el of document.querySelectorAll('#body > *')) sizes.observe(el);
 addEventListener('beforeunload', event => { if (stop || unsaved) event.preventDefault(); });
-addEventListener('keydown', event => { if (event.key === 'Escape') tell({ kind: 'close' }); });
+addEventListener('keydown', event => { if (event.key === 'Escape' && !$('keyhelp').open) tell({ kind: 'close' }); });
 addEventListener('message', ({ data, source, origin }) => {
   if (parent === self || source !== parent || data?.kind !== 'hello') return;
   tell = message => parent.postMessage(message, origin);
